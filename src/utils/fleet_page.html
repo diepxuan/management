@@ -28,6 +28,9 @@
          border-radius:6px;padding:6px 11px;cursor:pointer}
   button:hover{background:#27303f}
   table{width:100%;border-collapse:collapse}
+  table[hidden]{display:none}
+  h2{font-size:12px;font-weight:600;color:var(--dim);text-transform:uppercase;
+     letter-spacing:.05em;margin:22px 0 8px}
   th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
   th{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.05em;
      font-weight:600;cursor:pointer;user-select:none}
@@ -80,6 +83,22 @@
   <tbody id="tb"></tbody>
 </table>
 <div id="empty" hidden>Chưa nhận được dữ liệu từ node nào.</div>
+
+<h2 id="gtitle" hidden>VM / LXC trên Proxmox</h2>
+<table id="gtable" hidden>
+  <thead><tr>
+    <th>VMID</th>
+    <th>Tên</th>
+    <th>Loại</th>
+    <th>Node</th>
+    <th>Trạng thái</th>
+    <th>CPU</th>
+    <th>RAM</th>
+    <th>Disk</th>
+    <th>Uptime</th>
+  </tr></thead>
+  <tbody id="gbody"></tbody>
+</table>
 
 <footer id="foot"></footer>
 
@@ -216,6 +235,65 @@
     }
   }
 
+  // Gop khach cua moi node PVE. Moi node PVE bao CA cluster, nen phai
+  // khu trung theo vmid va lay ban tu node co du lieu tuoi nhat.
+  function renderGuests(hosts, filter) {
+    var byId = {}
+    hosts.forEach(function (h) {
+      var list = h.guests || []
+      if (!list.length) return
+      var age = h._age || 0
+      list.forEach(function (g) {
+        var cur = byId[g.vmid]
+        if (!cur || age < cur._age) byId[g.vmid] = Object.assign({}, g, { _age: age })
+      })
+    })
+
+    var arr = Object.keys(byId).map(function (k) { return byId[k] })
+    if (filter) {
+      arr = arr.filter(function (g) {
+        return ((g.name || '') + ' ' + g.vmid + ' ' + (g.node || '') + ' ' +
+                (g.type || '') + ' ' + (g.status || '')).toLowerCase().indexOf(filter) >= 0
+      })
+    }
+    arr.sort(function (a, b) { return a.vmid - b.vmid })
+
+    var table = document.getElementById('gtable')
+    var title = document.getElementById('gtitle')
+    if (!arr.length) {
+      table.hidden = true
+      title.hidden = true
+      return
+    }
+    table.hidden = false
+    title.hidden = false
+
+    var run = arr.filter(function (g) { return g.status === 'running' }).length
+    title.textContent = 'VM / LXC trên Proxmox (' + arr.length + ', ' + run + ' đang chạy)'
+
+    document.getElementById('gbody').innerHTML = arr.map(function (g) {
+      var cpu = g.cpu_pct || 0
+      var memPct = g.maxmem ? (g.mem / g.maxmem) * 100 : 0
+      var stale = g._age > 15
+      var st = g.template ? 'template' : (g.status || '?')
+      var stCls = st === 'running' ? 'on' : (st === 'template' ? 'dim' : 'off')
+      return '<tr class="' + (stale ? 'stale' : '') + '">' +
+        '<td>' + g.vmid + '</td>' +
+        '<td>' + esc(g.name) + '</td>' +
+        '<td><span class="role ' + (g.type === 'lxc' ? 'lxc' : 'vm') + '">' + esc(g.type) + '</span></td>' +
+        '<td class="muted">' + esc(g.node) + '</td>' +
+        '<td><span class="dot ' + stCls + '"></span>' + esc(st) + '</td>' +
+        '<td>' + cpu.toFixed(0) + '%</td>' +
+        '<td>' + (g.maxmem
+          ? '<span class="bar2"><i class="' + barClass(memPct) + '" style="width:' + Math.min(memPct, 100) + '%"></i></span>' +
+            fmtSize(g.mem) + '/' + fmtSize(g.maxmem)
+          : '-') + '</td>' +
+        '<td>' + (g.maxdisk ? fmtSize(g.disk) + '/' + fmtSize(g.maxdisk) : '-') + '</td>' +
+        '<td>' + (g.uptime ? fmtUptime(g.uptime) : '-') + '</td>' +
+      '</tr>'
+    }).join('')
+  }
+
   function render() {
     var now = Date.now() / 1000
     var filter = (document.getElementById('q').value || '').toLowerCase().trim()
@@ -280,6 +358,8 @@
     var cls = on === 0 ? 'off' : on === total ? 'on' : 'part'
     document.getElementById('conn').innerHTML =
       '<span class="dot ' + cls + '"></span>' + on + '/' + total + ' kết nối'
+
+    renderGuests(Array.from(nodes.values()), filter)
 
     document.getElementById('foot').textContent =
       'gateway: ' + (peerInfo.gateway || '?') +

@@ -132,6 +132,72 @@ nên quyền không bị nới.
 **Phân biệt hub với mesh.** Máy hub không có `peers` nên hiển thị
 `peers_configured = 0`; trang ghi `(hub)` thay vì `2/0` khó hiểu.
 
+## Proxmox: VM và LXC
+
+Khi agent chạy trên **node PVE bare metal**, nó gọi `pvesh` tại chỗ và lấy
+toàn bộ khách của cluster:
+
+```
+pvesh get /cluster/resources --type vm
+pvesh get /nodes
+pvesh get /cluster/status
+```
+
+Kết quả nằm trong `pve` và `guests` của snapshot, rồi đi ra ngoài bằng
+gossip như mọi dữ liệu khác. Trang hiện thêm bảng **VM / LXC trên Proxmox**:
+VMID, tên, loại, node, trạng thái, CPU, RAM, disk, uptime.
+
+### Vì sao không dùng API
+
+`pvesh` chạy **tại chỗ** trên node, đọc thẳng `/etc/pve` và socket nội bộ.
+Nó không mở cổng nào, không cần token, không cần gọi qua mạng. Với mạng bị
+phân đoạn — node PVE không cho ai kết nối vào — đây là đường duy nhất, và
+cũng là đường an toàn nhất.
+
+Agent trên PVE chỉ cần **gọi ra** một seed:
+
+```ini
+[fleet]
+enabled = true
+listen = 127.0.0.1        ; không mở cổng, không ai vào được cũng không sao
+peers = <hub>:8787
+agent_token = <token-gossip>
+```
+
+Nó đẩy snapshot ra hub. Không cần mở firewall, không cần route từ ngoài vào.
+
+### Chi tiết đáng biết
+
+**`pvesh` khởi tạo một tiến trình Perl mỗi lần gọi (~200-400ms).** Gọi ba
+lệnh mỗi 3 giây sẽ làm chính node PVE chậm đi. Vì vậy riêng phần PVE có
+cache **30 giây** (`_PVE_TTL`), trong khi số liệu host vẫn cập nhật mỗi 3
+giây. Dữ liệu cluster đổi chậm nên 30 giây là đủ.
+
+**Chỉ node PVE mới gọi `pvesh`.** `_pve_snapshot()` kiểm tra `_role()` trước;
+máy thường trả `{}` và không chạy lệnh nào.
+
+**Mọi node PVE báo cả cluster.** `pvesh get /cluster/resources` trả khách của
+toàn cluster, không riêng node đang chạy. Nên nếu có nhiều node PVE cùng chạy
+agent, bảng khách sẽ trùng — trang gộp theo `vmid` và lấy bản từ node có dữ
+liệu tươi nhất.
+
+**Chặn trần 400 khách** (`_PVE_MAX_GUESTS`) để một cluster lớn không làm
+phình view gửi qua gossip.
+
+**Trạng thái hiển thị đúng:** `running`, `stopped`, và `template` (template
+không phải "đã tắt"). Cả ba từng dễ bị gộp làm một.
+
+### Kiểm chứng
+
+Không có node PVE nào kết nối được từ máy phát triển (bị firewall chặn), nên
+phần này test bằng hai cách:
+
+- 10 unit test với `_run` giả: parse `nodes`, `guests`, `cluster`, dữ liệu
+  rác, không có `pvesh`, host không phải PVE, cache không gọi lại, trần 400
+- Dựng server với snapshot giả 5 khách (2 node, có template và máy stopped),
+  render thật bằng trình duyệt headless: bảng hiện đủ 5 dòng, tiêu đề
+  "VM / LXC trên Proxmox (5, 3 đang chạy)", không lỗi console
+
 ## Bảo mật
 
 Đây là phần quan trọng nhất, vì `ductn` chạy bằng root.
@@ -190,7 +256,7 @@ dòng trùng số liệu, người đọc tưởng có hai ổ. Sửa: gộp the
 ## Kiểm chứng
 
 ```bash
-src/venv/bin/python tests/run.py unit    # 404 test, có 61 test cho fleet
+src/venv/bin/python tests/run.py unit    # 414 test, có 71 test cho fleet
 ```
 
 Đã chạy thật:
@@ -211,7 +277,6 @@ src/venv/bin/python tests/run.py unit    # 404 test, có 61 test cho fleet
 
 ## Giai đoạn tiếp theo
 
-Giai đoạn 3: lấy danh sách VM/CT của Proxmox qua `pvesh`, điền vào `guests`.
 Giai đoạn 4: cài cloudflared trên máy hub, trỏ `fleet.diepxuan.io.vn` vào
 `127.0.0.1:8787`, đặt Cloudflare Access trước đó.
 

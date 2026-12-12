@@ -14,7 +14,7 @@ và chỉ dùng kết nối outbound để máy sau NAT vẫn tham gia được.
 |---|---|---|
 | 1 | Agent thu thập metrics + WS + trang tĩnh | **Xong** — xem `docs/FLEET-DASHBOARD.md` |
 | 2 | Gossip + seed list, chạy nhiều mạng | **Xong** — đã test 2 mạng qua VPS relay |
-| 3 | `pvesh` + cây cluster → node → VM/CT | Chưa |
+| 3 | `pvesh` + cây cluster → node → VM/CT | **Xong** — `pvesh` tại chỗ, không dùng API |
 | 4 | Gateway + cloudflared + Access | Chưa |
 | 5 | Lịch sử 24h + cảnh báo | Chưa |
 
