@@ -37,26 +37,44 @@ class TestAuthorized(unittest.TestCase):
         return h
 
     def test_khong_dat_token_thi_cho_qua(self):
-        self.assertTrue(fleet_web._authorized(self._cfg(""), "/api/view", self._headers()))
+        self.assertTrue(fleet_web._authorized(self._cfg(""), "token", "/api/view", self._headers()))
 
     def test_co_token_thi_bat_buoc(self):
         cfg = self._cfg("abc")
-        self.assertFalse(fleet_web._authorized(cfg, "/api/view", self._headers()))
-        self.assertFalse(fleet_web._authorized(cfg, "/api/view?token=sai", self._headers()))
+        self.assertFalse(fleet_web._authorized(cfg, "token", "/api/view", self._headers()))
+        self.assertFalse(fleet_web._authorized(cfg, "token", "/api/view?token=sai", self._headers()))
 
     def test_token_dung_trong_query(self):
         cfg = self._cfg("abc")
-        self.assertTrue(fleet_web._authorized(cfg, "/api/view?token=abc", self._headers()))
+        self.assertTrue(fleet_web._authorized(cfg, "token", "/api/view?token=abc", self._headers()))
 
     def test_token_dung_trong_bearer(self):
         cfg = self._cfg("abc")
         self.assertTrue(
-            fleet_web._authorized(cfg, "/api/view", self._headers(Authorization="Bearer abc"))
+            fleet_web._authorized(
+                cfg, "token", "/api/view", self._headers(Authorization="Bearer abc")
+            )
         )
 
     def test_token_rong_khong_khop(self):
         cfg = self._cfg("abc")
-        self.assertFalse(fleet_web._authorized(cfg, "/api/view?token=", self._headers()))
+        self.assertFalse(fleet_web._authorized(cfg, "token", "/api/view?token=", self._headers()))
+
+    def test_agent_token_rieng(self):
+        """Token gossip tách khỏi token xem: lộ token xem không vào được /agent."""
+        cfg = {"token": "view-tok", "agent_token": "agent-tok"}
+        self.assertFalse(
+            fleet_web._authorized(cfg, "agent_token", "/agent?token=view-tok", self._headers())
+        )
+        self.assertTrue(
+            fleet_web._authorized(cfg, "agent_token", "/agent?token=agent-tok", self._headers())
+        )
+
+    def test_thieu_agent_token_thi_dung_token_chung(self):
+        cfg = {"token": "chung", "agent_token": ""}
+        self.assertTrue(
+            fleet_web._authorized(cfg, "agent_token", "/agent?token=chung", self._headers())
+        )
 
 
 @unittest.skipUnless(HAS_WS, "cần websockets>=12")
@@ -168,6 +186,165 @@ class TestServiceHook(unittest.TestCase):
              patch("threading.Thread") as th:
             service._start_fleet_web()
             th.assert_called_once()
+
+
+@unittest.skipUnless(HAS_WS, "cần websockets>=12")
+class TestGossipMerge(unittest.TestCase):
+    def setUp(self):
+        fleet_snapshot._STATIC.clear()
+        os.environ["DUCTN_NODE_ID"] = "self-node"
+        self.store = fleet_web.Store({"interval": "3", "hop_limit": "3", "peers": []})
+
+    def tearDown(self):
+        fleet_snapshot._STATIC.clear()
+        os.environ.pop("DUCTN_NODE_ID", None)
+
+    def test_nhan_ban_moi_hon(self):
+        self.assertTrue(self.store.merge({"node_id": "a", "seq": 2, "ts": 100}))
+        self.assertFalse(self.store.merge({"node_id": "a", "seq": 1, "ts": 99}))
+
+    def test_bo_qua_ban_cu(self):
+        self.store.merge({"node_id": "a", "seq": 5, "ts": 100})
+        self.assertFalse(self.store.merge({"node_id": "a", "seq": 4, "ts": 100}))
+
+    def test_node_restart_seq_ve_1_van_nhan(self):
+        """Restart làm seq quay về 1; nếu chỉ so seq thì node bị đóng băng."""
+        self.store.merge({"node_id": "a", "seq": 900, "ts": 100})
+        self.assertTrue(self.store.merge({"node_id": "a", "seq": 1, "ts": 200}))
+
+    def test_thieu_node_id_bi_tu_choi(self):
+        self.assertFalse(self.store.merge({"seq": 1, "ts": 1}))
+        self.assertFalse(self.store.merge(None))
+
+    def test_view_co_peer_va_gateway(self):
+        v = self.store.view()
+        self.assertEqual(v["gateway"], "self-node")
+        self.assertEqual(v["peers"], [])
+        self.assertIn("peers_configured", v)
+
+
+class FakeWS:
+    """WebSocket giả để test forward mà không cần mạng."""
+
+    def __init__(self):
+        self.sent = []
+        self.closed = None
+
+    async def send(self, data):
+        self.sent.append(json.loads(data))
+
+    async def close(self, code=1000, reason=""):
+        self.closed = (code, reason)
+
+    def payloads(self, kind=None):
+        return [m for m in self.sent if kind is None or m.get("type") == kind]
+
+
+@unittest.skipUnless(HAS_WS, "cần websockets>=12")
+class TestGossipLinks(unittest.TestCase):
+    def setUp(self):
+        fleet_snapshot._STATIC.clear()
+        os.environ["DUCTN_NODE_ID"] = "aaa"
+        self.store = fleet_web.Store({"interval": "3", "hop_limit": "3", "peers": []})
+
+    def tearDown(self):
+        fleet_snapshot._STATIC.clear()
+        os.environ.pop("DUCTN_NODE_ID", None)
+
+    def test_tu_choi_ket_noi_voi_chinh_minh(self):
+        self.assertFalse(self.store.register_peer("aaa", FakeWS(), "inbound"))
+
+    def test_chi_giu_mot_ket_noi_moi_peer(self):
+        self.assertTrue(self.store.register_peer("zzz", FakeWS(), "inbound"))
+        # cùng hướng -> trùng, đóng
+        self.assertFalse(self.store.register_peer("zzz", FakeWS(), "inbound"))
+
+    def test_huong_uu_tien_la_ben_id_nho_hon_dial(self):
+        # self=aaa < peer=zzz -> ta là bên dial
+        self.assertEqual(self.store._preferred_direction("zzz"), "outbound")
+
+    def test_hai_ben_tinh_ra_cung_mot_huong(self):
+        os.environ["DUCTN_NODE_ID"] = "zzz"
+        fleet_snapshot._STATIC.clear()
+        other = fleet_web.Store({"interval": "3", "hop_limit": "3", "peers": []})
+        # aaa thấy mình là outbound, zzz thấy mình là inbound -> khớp nhau
+        self.assertEqual(self.store._preferred_direction("zzz"), "outbound")
+        self.assertEqual(other._preferred_direction("aaa"), "inbound")
+
+    def test_thay_the_khi_dung_huong_uu_tien(self):
+        self.assertTrue(self.store.register_peer("zzz", FakeWS(), "inbound"))
+        # hướng ưu tiên là outbound -> kết nối mới được giữ
+        self.assertTrue(self.store.register_peer("zzz", FakeWS(), "outbound"))
+        self.assertEqual(self.store.direction["zzz"], "outbound")
+
+    def test_peer_url_them_agent_khi_thieu_path(self):
+        self.assertEqual(self.store._peer_url("10.0.0.5:8787"), "ws://10.0.0.5:8787/agent")
+
+    def test_peer_url_giu_nguyen_url_day_du(self):
+        u = "wss://fleet.diepxuan.io.vn/agent"
+        self.assertEqual(self.store._peer_url(u), u)
+
+    def test_ssl_none_voi_ws_thuong(self):
+        self.assertIsNone(self.store._peer_ssl("ws://10.0.0.5:8787/agent"))
+
+
+@unittest.skipUnless(HAS_WS, "cần websockets>=12")
+class TestGossipForward(unittest.TestCase):
+    def setUp(self):
+        fleet_snapshot._STATIC.clear()
+        os.environ["DUCTN_NODE_ID"] = "self"
+        self.store = fleet_web.Store({"interval": "3", "hop_limit": "3", "peers": []})
+
+    def tearDown(self):
+        fleet_snapshot._STATIC.clear()
+        os.environ.pop("DUCTN_NODE_ID", None)
+
+    def _run(self, coro):
+        import asyncio
+
+        return asyncio.run(coro)
+
+    def test_forward_cho_peer_khac_va_tang_hop(self):
+        sender, other = FakeWS(), FakeWS()
+        self.store.register_peer("p1", sender, "inbound")
+        self.store.register_peer("p2", other, "inbound")
+
+        msg = json.dumps({"type": "snap", "hop": 0, "data": {"node_id": "x", "seq": 1, "ts": 10}})
+        self._run(self.store.handle_agent_message(msg, sender))
+
+        got = other.payloads("snap")
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["hop"], 1)
+
+    def test_khong_gui_lai_cho_noi_vua_gui(self):
+        sender = FakeWS()
+        self.store.register_peer("p1", sender, "inbound")
+        msg = json.dumps({"type": "snap", "hop": 0, "data": {"node_id": "x", "seq": 1, "ts": 10}})
+        self._run(self.store.handle_agent_message(msg, sender))
+        self.assertEqual(sender.payloads("snap"), [])
+
+    def test_hop_vuot_gioi_han_thi_bo(self):
+        sender, other = FakeWS(), FakeWS()
+        self.store.register_peer("p1", sender, "inbound")
+        self.store.register_peer("p2", other, "inbound")
+        msg = json.dumps({"type": "snap", "hop": 9, "data": {"node_id": "x", "seq": 1, "ts": 10}})
+        self._run(self.store.handle_agent_message(msg, sender))
+        self.assertEqual(other.payloads("snap"), [])
+
+    def test_ban_trung_khong_forward_lai(self):
+        sender, other = FakeWS(), FakeWS()
+        self.store.register_peer("p1", sender, "inbound")
+        self.store.register_peer("p2", other, "inbound")
+        data = {"node_id": "x", "seq": 5, "ts": 10}
+        self._run(self.store.handle_agent_message(json.dumps({"type": "snap", "hop": 0, "data": data}), sender))
+        self._run(self.store.handle_agent_message(json.dumps({"type": "snap", "hop": 0, "data": data}), sender))
+        self.assertEqual(len(other.payloads("snap")), 1)
+
+    def test_frame_hong_khong_lam_chet(self):
+        sender = FakeWS()
+        self.store.register_peer("p1", sender, "inbound")
+        for bad in ("khong-phai-json", "[]", '{"type":"la"}'):
+            self._run(self.store.handle_agent_message(bad, sender))
 
 
 if __name__ == "__main__":

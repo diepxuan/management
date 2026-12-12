@@ -373,9 +373,12 @@ def read_config():
         "listen": "127.0.0.1",
         "port": "8787",
         "token": "",
+        "agent_token": "",
         "peers": [],
         "gateway": "false",
         "interval": "3",
+        "tls_verify": "true",
+        "hop_limit": "3",
     }
 
     # Cho phép đổi đường dẫn config qua env — dùng cho test và cho nhiều
@@ -388,7 +391,10 @@ def read_config():
         cp = configparser.ConfigParser()
         if cp.read(path) and cp.has_section("fleet"):
             s = cp["fleet"]
-            for key in ("enabled", "listen", "port", "token", "gateway", "interval"):
+            for key in (
+                "enabled", "listen", "port", "token", "agent_token",
+                "gateway", "interval", "tls_verify", "hop_limit",
+            ):
                 if key in s:
                     cfg[key] = s[key].strip()
             if "peers" in s:

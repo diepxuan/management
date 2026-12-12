@@ -1,8 +1,8 @@
-# Fleet dashboard — Giai đoạn 1
+# Fleet dashboard
 
 Web dashboard chỉ-đọc để xem trạng thái các host trong fleet từ một chỗ.
-Giai đoạn 1 làm phần thu thập và hiển thị; đồng bộ P2P giữa các agent là
-giai đoạn 2.
+Đã có giai đoạn 1 (thu thập + hiển thị) và giai đoạn 2 (gossip giữa các
+agent, chạy được qua nhiều mạng khác nhau).
 
 ## Nó làm gì
 
@@ -37,9 +37,9 @@ interval = 3                     ; giây giữa hai lần đo
 peers    = 10.0.0.10:8787, 10.0.0.11:8787
 ```
 
-`peers` là danh sách agent khác. Trang web đọc danh sách này từ `/api/view`
-rồi tự mở WebSocket tới từng agent — đó là cách "thấy mọi host" ở giai đoạn 1
-mà chưa cần gossip.
+`peers` là **seed** cho gossip: mỗi agent gọi ra các seed này, không cần
+danh sách đầy đủ. Chỉ cần 2–4 seed là mesh tự lan. Trang web chỉ nối **một**
+agent và nhận view đã gộp.
 
 Không có file config thì mọi thứ vẫn chạy với mặc định an toàn.
 
@@ -63,6 +63,74 @@ Một cổng duy nhất phục vụ cả HTTP và WebSocket.
 | `GET /favicon.ico` | 204 |
 
 Token (nếu đặt) nhận qua `?token=...` hoặc header `Authorization: Bearer ...`.
+
+## Gossip — nhiều mạng, có VPS cloud
+
+Mỗi agent giữ kết nối **outbound** tới các seed trong `peers`. Khi nhận
+snapshot mới hơn, nó lưu rồi forward cho các kết nối khác (hop ≤ `hop_limit`,
+mặc định 3). Nhờ vậy agent nào cũng có view đủ của cả fleet.
+
+**Chỉ dùng outbound.** Máy sau NAT (LAN) vẫn tham gia được mà không cần mở
+cổng: nó gọi ra VPS, và VPS trả lời ngược lại trên chính kết nối đó. Không
+cần port forwarding, không cần VPN.
+
+### Bố cục cho nhiều mạng
+
+```
+        Cloud VPS (có tên miền, sau Cloudflare Tunnel)
+                 ▲          ▲
+       gọi ra    │          │    gọi ra
+        ┌────────┘          └────────┐
+   ┌────┴─────┐                ┌─────┴────┐
+   │ LAN A    │                │ LAN B    │
+   │ 10.0.0.x │                │ 192.168  │
+   └──────────┘                └──────────┘
+```
+
+Hai mạng khác nhau, không thấy nhau trực tiếp, nhưng cùng gọi VPS → thấy
+nhau đủ. VPS đóng vai trò relay. Trong mỗi LAN vẫn nên khai thêm 1–2 peer
+nội bộ để mất VPS thì LAN vẫn tự chạy.
+
+Gợi ý khai báo:
+
+```ini
+# trên máy LAN
+peers = vps.diepxuan.io.vn:8787, 10.0.0.10:8787
+
+# trên VPS (hub)
+listen = 0.0.0.0
+token = <token-xem>
+agent_token = <token-gossip>
+# peers để trống — hub không cần gọi đi đâu
+```
+
+### Chống trùng kết nối
+
+Nếu cả hai máy cùng gọi nhau sẽ có 2 kết nối. Quy ước: **bên có `node_id`
+nhỏ hơn là bên gọi**. Hai bên tự tính, ra cùng kết quả, không cần thoả thuận.
+Kết nối thừa bị đóng.
+
+### Hội tụ và node chết
+
+- Nối xong, mỗi bên gửi ngay toàn bộ trạng thái đang biết → hội tụ tức thì
+- Mỗi chu kỳ gửi snapshot của chính mình cho peer
+- Node im quá ~15s → `stale`, **không bị xoá khỏi bảng**
+- Snapshot trùng `seq` chỉ forward một lần
+
+### Điểm dễ sai đã sửa
+
+**`seq` reset khi restart.** Nếu chỉ so `seq`, node vừa restart (seq về 1)
+bị coi là cũ và đóng băng ở dữ liệu trước đó. Điều kiện đúng: chỉ từ chối
+khi **cả** `seq` không lớn hơn **và** `ts` không mới hơn đáng kể.
+
+**Không nhận diện được path trong handler.** `ServerConnection` của
+`websockets` không lộ `request` ổn định giữa các phiên bản. Thay vì dựa vào
+nội bộ thư viện, agent gửi frame `hello` đầu tiên; nhận được `hello` thì
+chuyển sang chế độ agent. Token vẫn kiểm tra theo path ở `process_request`
+nên quyền không bị nới.
+
+**Phân biệt hub với mesh.** Máy hub không có `peers` nên hiển thị
+`peers_configured = 0`; trang ghi `(hub)` thay vì `2/0` khó hiểu.
 
 ## Bảo mật
 
@@ -122,7 +190,7 @@ dòng trùng số liệu, người đọc tưởng có hai ổ. Sửa: gộp the
 ## Kiểm chứng
 
 ```bash
-src/venv/bin/python tests/run.py unit    # 384 test, có 41 test cho fleet
+src/venv/bin/python tests/run.py unit    # 404 test, có 61 test cho fleet
 ```
 
 Đã chạy thật:
@@ -135,9 +203,17 @@ src/venv/bin/python tests/run.py unit    # 384 test, có 41 test cho fleet
 | Token đúng (query và Bearer) | 200 |
 | Bind `0.0.0.0` không token | Bị từ chối, có thông báo rõ |
 | PyInstaller onefile | Build OK, trang nhúng, websockets bundle |
+| Gossip chuỗi A—B—C | A chỉ nối B nhưng trả về đủ 3 node |
+| Kill B (trung gian) | A và C vẫn đủ 3 node, node mất liên lạc `stale` |
+| 2 mạng khác nhau cùng gọi VPS | Cả hai thấy nhau qua VPS relay |
+| Token gossip sai | Không kết nối được, chỉ thấy chính mình |
+| Browser có token | 3/3 node, 1 kết nối, không lỗi |
 
 ## Giai đoạn tiếp theo
 
-Giai đoạn 2 thay `peers` bằng gossip: mỗi agent đẩy snapshot cho peer, node
-nhận forward tiếp (hop ≤ 3), nên **một** agent là đủ để thấy cả fleet và
-cloudflared chỉ cần trỏ vào nó. Cấu trúc `Store.nodes` đã sẵn cho việc này.
+Giai đoạn 3: lấy danh sách VM/CT của Proxmox qua `pvesh`, điền vào `guests`.
+Giai đoạn 4: cài cloudflared trên máy hub, trỏ `fleet.diepxuan.io.vn` vào
+`127.0.0.1:8787`, đặt Cloudflare Access trước đó.
+
+Ký snapshot bằng Ed25519 (chống giả mạo node) nằm trong giai đoạn 4 — hiện
+tại tin nhau qua `agent_token` dùng chung.

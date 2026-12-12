@@ -4,12 +4,16 @@ Cập nhật sau khi Sếp xác nhận: **chỉ cần xem, không cần thao tá
 **chung LAN**; một số máy có **Cloudflare Tunnel** để xem từ ngoài.
 Tên miền: **`fleet.diepxuan.io.vn`**.
 
+Bổ sung sau: fleet trải trên **nhiều mạng khác nhau**, gồm cả **VPS cloud**.
+Vì vậy giai đoạn 2 dùng **gossip** (không phải danh sách `peers` nối thẳng),
+và chỉ dùng kết nối outbound để máy sau NAT vẫn tham gia được.
+
 ## Trạng thái
 
 | GĐ | Nội dung | Trạng thái |
 |---|---|---|
 | 1 | Agent thu thập metrics + WS + trang tĩnh | **Xong** — xem `docs/FLEET-DASHBOARD.md` |
-| 2 | Gossip LAN + seed list | Chưa |
+| 2 | Gossip + seed list, chạy nhiều mạng | **Xong** — đã test 2 mạng qua VPS relay |
 | 3 | `pvesh` + cây cluster → node → VM/CT | Chưa |
 | 4 | Gateway + cloudflared + Access | Chưa |
 | 5 | Lịch sử 24h + cảnh báo | Chưa |

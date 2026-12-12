@@ -94,6 +94,7 @@
 
   var nodes = new Map()      // node_id -> snapshot
   var links = new Map()      // base URL -> {ws, state}
+  var peerInfo = { gateway: '', connected: 0, configured: 0 }
   var sortKey = 'hostname'
   var sortAsc = true
 
@@ -177,19 +178,9 @@
     ws.onerror = function () { try { ws.close() } catch (e) {} }
   }
 
-  // ---- khởi động: hỏi /api/view để biết danh sách peer rồi nối tất cả ----
+  // ---- khởi động ----
+  // Agent đã tổng hợp cả fleet qua gossip, nên trang chỉ cần MỘT kết nối.
   function bootstrap() {
-    var bases = new Set([location.origin])
-
-    function attachPeers(list) {
-      (list || []).forEach(function (p) {
-        if (!p) return
-        bases.add(/^https?:\/\//.test(p) ? p.replace(/\/$/, '') : 'http://' + p)
-      })
-      bases.forEach(function (b) { connect(b) })
-      render()
-    }
-
     fetch(qs('/api/view'), { cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null })
       .then(function (d) {
@@ -197,9 +188,16 @@
           var now = Date.now() / 1000
           d.nodes.forEach(function (n) { if (n.node_id) { n._seen = now; nodes.set(n.node_id, n) } })
         }
-        attachPeers(d && d.peers)
+        if (d) {
+          peerInfo = {
+            gateway: d.gateway,
+            connected: (d.peers || []).length,
+            configured: (d.peers_configured || []).length
+          }
+        }
       })
-      .catch(function () { attachPeers([]) })
+      .catch(function () {})
+      .then(function () { connect(location.origin) })
   }
 
   // ---- render ----
@@ -284,7 +282,10 @@
       '<span class="dot ' + cls + '"></span>' + on + '/' + total + ' kết nối'
 
     document.getElementById('foot').textContent =
-      'nguồn: ' + Array.from(links.keys()).join('  ·  ')
+      'gateway: ' + (peerInfo.gateway || '?') +
+      '  ·  peer gossip: ' + peerInfo.connected +
+      (peerInfo.configured ? '/' + peerInfo.configured : ' (hub)') +
+      '  ·  nguồn: ' + Array.from(links.keys()).join('  ·  ')
   }
 
   document.getElementById('q').addEventListener('input', render)
