@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ductn fleet</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --line:#262b36; --fg:#d7dce5; --dim:#7c8798;
+    --ok:#4ade80; --warn:#fbbf24; --err:#f87171; --accent:#60a5fa; --pve:#a78bfa;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:20px;background:var(--bg);color:var(--fg);
+       font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+  h1{font-size:15px;margin:0;font-weight:600;letter-spacing:.02em}
+  #meta{color:var(--dim);font-size:12px}
+  #conn{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--dim)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--dim);display:inline-block}
+  .dot.on{background:var(--ok);box-shadow:0 0 7px var(--ok)}
+  .dot.part{background:var(--warn)}
+  .dot.off{background:var(--err)}
+  .bar{display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
+  input{font:inherit;background:#0b0d11;color:var(--fg);border:1px solid var(--line);
+        border-radius:6px;padding:6px 9px;width:260px}
+  input:focus{outline:1px solid var(--accent);border-color:var(--accent)}
+  button{font:inherit;background:#1e2430;color:var(--fg);border:1px solid var(--line);
+         border-radius:6px;padding:6px 11px;cursor:pointer}
+  button:hover{background:#27303f}
+  table{width:100%;border-collapse:collapse}
+  th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+  th{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.05em;
+     font-weight:600;cursor:pointer;user-select:none}
+  th:hover{color:var(--fg)}
+  tbody tr:hover{background:#14171e}
+  .role{font-size:11px;padding:1px 6px;border-radius:4px;border:1px solid var(--line)}
+  .role.pve{color:var(--pve);border-color:#3b2f63}
+  .role.lxc{color:var(--accent);border-color:#1e3a5f}
+  .role.vm{color:#22d3ee;border-color:#164e63}
+  .role.vps{color:var(--dim)}
+  .bar2{display:inline-block;width:52px;height:6px;background:#1e2430;border-radius:3px;
+        overflow:hidden;vertical-align:middle;margin-right:6px}
+  .bar2>i{display:block;height:100%;background:var(--accent)}
+  .bar2>i.warn{background:var(--warn)}
+  .bar2>i.err{background:var(--err)}
+  .muted{color:var(--dim)}
+  .stale{opacity:.45}
+  .badge{font-size:11px;padding:1px 6px;border-radius:4px}
+  .badge.err{color:var(--err);border:1px solid #5b2626}
+  .badge.warn{color:var(--warn);border:1px solid #5b4a1f}
+  #empty{color:var(--dim);padding:24px 0;text-align:center}
+  footer{margin-top:16px;color:var(--dim);font-size:11px}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>ductn fleet</h1>
+  <span id="meta">đang tải...</span>
+  <span id="conn"></span>
+</header>
+
+<div class="bar">
+  <input id="q" placeholder="lọc theo tên, IP, role...">
+  <button id="refresh">Làm mới</button>
+</div>
+
+<table>
+  <thead><tr>
+    <th data-k="hostname">Host</th>
+    <th data-k="role">Role</th>
+    <th data-k="ip">IP</th>
+    <th data-k="cpu_pct">CPU</th>
+    <th data-k="mem_pct">RAM</th>
+    <th data-k="disk_pct">Disk</th>
+    <th data-k="load">Load</th>
+    <th data-k="uptime">Uptime</th>
+    <th data-k="age">Dữ liệu</th>
+  </tr></thead>
+  <tbody id="tb"></tbody>
+</table>
+<div id="empty" hidden>Chưa nhận được dữ liệu từ node nào.</div>
+
+<footer id="foot"></footer>
+
+<script>
+(function () {
+  'use strict'
+
+  // ---- token: đọc từ URL một lần, giữ trong session ----
+  var params = new URLSearchParams(location.search)
+  var TOKEN = params.get('token') || sessionStorage.getItem('ductn_fleet_token') || ''
+  if (TOKEN) sessionStorage.setItem('ductn_fleet_token', TOKEN)
+
+  var nodes = new Map()      // node_id -> snapshot
+  var links = new Map()      // base URL -> {ws, state}
+  var peerInfo = { gateway: '', connected: 0, configured: 0 }
+  var sortKey = 'hostname'
+  var sortAsc = true
+
+  function qs(prefix) {
+    return TOKEN ? prefix + '?token=' + encodeURIComponent(TOKEN) : prefix
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
+    })
+  }
+
+  function fmtSize(n) {
+    if (!n) return '0'
+    var u = ['B', 'K', 'M', 'G', 'T', 'P'], i = 0
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++ }
+    return (n < 10 ? n.toFixed(1) : Math.round(n)) + u[i]
+  }
+
+  function fmtUptime(s) {
+    if (!s) return '-'
+    var d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600)
+    if (d) return d + 'd ' + h + 'h'
+    var m = Math.floor((s % 3600) / 60)
+    return h ? h + 'h ' + m + 'm' : m + 'm'
+  }
+
+  function barClass(pct) {
+    return pct >= 90 ? 'err' : pct >= 75 ? 'warn' : ''
+  }
+
+  // ---- nối tới một agent ----
+  function connect(base, backoff) {
+    backoff = backoff || 2000
+    var prev = links.get(base)
+    if (prev && prev.ws && prev.ws.readyState <= 1) return
+
+    var url = base.replace(/^http/, 'ws') + qs('/ws')
+    var entry = { ws: null, state: 'connecting' }
+    links.set(base, entry)
+
+    var ws
+    try {
+      ws = new WebSocket(url)
+    } catch (e) {
+      entry.state = 'off'
+      return
+    }
+    entry.ws = ws
+
+    ws.onopen = function () {
+      entry.state = 'on'
+      entry.backoff = 2000
+      render()
+    }
+
+    ws.onmessage = function (ev) {
+      var data
+      try { data = JSON.parse(ev.data) } catch (e) { return }
+      if (!data || !data.nodes) return
+      var now = Date.now() / 1000
+      data.nodes.forEach(function (n) {
+        if (!n || !n.node_id) return
+        var old = nodes.get(n.node_id)
+        if (!old || (n.ts || 0) >= (old.ts || 0)) {
+          n._seen = now
+          nodes.set(n.node_id, n)
+        }
+      })
+      render()
+    }
+
+    ws.onclose = function () {
+      entry.state = 'off'
+      render()
+      // Cloudflare có thể cắt WebSocket khi restart edge -> luôn nối lại
+      setTimeout(function () { connect(base, Math.min(backoff * 1.6, 15000)) }, backoff)
+    }
+
+    ws.onerror = function () { try { ws.close() } catch (e) {} }
+  }
+
+  // ---- khởi động ----
+  // Agent đã tổng hợp cả fleet qua gossip, nên trang chỉ cần MỘT kết nối.
+  function bootstrap() {
+    fetch(qs('/api/view'), { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null })
+      .then(function (d) {
+        if (d && d.nodes) {
+          var now = Date.now() / 1000
+          d.nodes.forEach(function (n) { if (n.node_id) { n._seen = now; nodes.set(n.node_id, n) } })
+        }
+        if (d) {
+          peerInfo = {
+            gateway: d.gateway,
+            connected: (d.peers || []).length,
+            configured: (d.peers_configured || []).length
+          }
+        }
+      })
+      .catch(function () {})
+      .then(function () { connect(location.origin) })
+  }
+
+  // ---- render ----
+  function rowValue(n, k) {
+    switch (k) {
+      case 'hostname': return n.hostname || ''
+      case 'role': return n.role || ''
+      case 'ip': return n.ip || ''
+      case 'cpu_pct': return (n.cpu && n.cpu.pct) || 0
+      case 'mem_pct': return (n.mem && n.mem.pct) || 0
+      case 'disk_pct': return (n.disk && n.disk[0] && n.disk[0].pct) || 0
+      case 'load': return (n.cpu && n.cpu.load && n.cpu.load[0]) || 0
+      case 'uptime': return n.uptime || 0
+      case 'age': return n.age || 0
+      default: return 0
+    }
+  }
+
+  function render() {
+    var now = Date.now() / 1000
+    var filter = (document.getElementById('q').value || '').toLowerCase().trim()
+
+    var arr = Array.from(nodes.values())
+
+    // tuổi dữ liệu tính lại theo đồng hồ trình duyệt, không tin age của server
+    arr.forEach(function (n) {
+      n._age = n._seen ? now - n._seen : 999
+    })
+
+    if (filter) {
+      arr = arr.filter(function (n) {
+        return (n.hostname + ' ' + (n.ip || '') + ' ' + (n.role || '') + ' ' +
+                (n.os && n.os.codename) || '').toLowerCase().indexOf(filter) >= 0
+      })
+    }
+
+    arr.sort(function (a, b) {
+      var va = rowValue(a, sortKey), vb = rowValue(b, sortKey)
+      var c = (typeof va === 'number' && typeof vb === 'number')
+        ? va - vb
+        : String(va).localeCompare(String(vb))
+      return sortAsc ? c : -c
+    })
+
+    var tb = document.getElementById('tb')
+    if (!arr.length) {
+      tb.innerHTML = ''
+      document.getElementById('empty').hidden = false
+    } else {
+      document.getElementById('empty').hidden = true
+      tb.innerHTML = arr.map(function (n) {
+        var cpu = (n.cpu && n.cpu.pct) || 0
+        var mem = (n.mem && n.mem.pct) || 0
+        var dsk = (n.disk && n.disk[0] && n.disk[0].pct) || 0
+        var load = (n.cpu && n.cpu.load && n.cpu.load[0]) || 0
+        var stale = n._age > 15
+        return '<tr class="' + (stale ? 'stale' : '') + '">' +
+          '<td>' + esc(n.hostname) +
+            (stale ? ' <span class="badge err">mất liên lạc</span>' : '') + '</td>' +
+          '<td><span class="role ' + esc(n.role) + '">' + esc(n.role) + '</span></td>' +
+          '<td class="muted">' + esc(n.ip) + '</td>' +
+          '<td><span class="bar2"><i class="' + barClass(cpu) + '" style="width:' + Math.min(cpu, 100) + '%"></i></span>' + cpu.toFixed(0) + '%</td>' +
+          '<td><span class="bar2"><i class="' + barClass(mem) + '" style="width:' + Math.min(mem, 100) + '%"></i></span>' +
+            (n.mem ? fmtSize(n.mem.used) + '/' + fmtSize(n.mem.total) : '-') + '</td>' +
+          '<td><span class="bar2"><i class="' + barClass(dsk) + '" style="width:' + Math.min(dsk, 100) + '%"></i></span>' + dsk.toFixed(0) + '%</td>' +
+          '<td>' + load.toFixed(2) + '</td>' +
+          '<td>' + fmtUptime(n.uptime) + '</td>' +
+          '<td class="' + (stale ? 'muted' : '') + '">' +
+            (stale ? Math.round(n._age) + 's trước' : 'live') + '</td>' +
+        '</tr>'
+      }).join('')
+    }
+
+    var up = arr.filter(function (n) { return n._age <= 15 }).length
+    document.getElementById('meta').textContent =
+      up + '/' + arr.length + ' node đang hoạt động' + (filter ? ' (đã lọc)' : '')
+
+    var on = 0, total = 0
+    links.forEach(function (v) { total++; if (v.state === 'on') on++ })
+    var cls = on === 0 ? 'off' : on === total ? 'on' : 'part'
+    document.getElementById('conn').innerHTML =
+      '<span class="dot ' + cls + '"></span>' + on + '/' + total + ' kết nối'
+
+    document.getElementById('foot').textContent =
+      'gateway: ' + (peerInfo.gateway || '?') +
+      '  ·  peer gossip: ' + peerInfo.connected +
+      (peerInfo.configured ? '/' + peerInfo.configured : ' (hub)') +
+      '  ·  nguồn: ' + Array.from(links.keys()).join('  ·  ')
+  }
+
+  document.getElementById('q').addEventListener('input', render)
+  document.getElementById('refresh').addEventListener('click', function () {
+    links.forEach(function (v) { try { v.ws && v.ws.close() } catch (e) {} })
+    nodes.clear(); links.clear(); bootstrap()
+  })
+
+  Array.prototype.forEach.call(document.querySelectorAll('th[data-k]'), function (th) {
+    th.addEventListener('click', function () {
+      var k = th.getAttribute('data-k')
+      if (sortKey === k) sortAsc = !sortAsc
+      else { sortKey = k; sortAsc = true }
+      render()
+    })
+  })
+
+  setInterval(render, 1000)
+  bootstrap()
+})()
+</script>
+</body>
+</html>
