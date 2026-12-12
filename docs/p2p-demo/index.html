@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P2P Sync Demo — WebRTC, không backend</title>
+<style>
+  :root {
+    --bg:#0f1115; --panel:#171a21; --line:#262b36; --fg:#d7dce5;
+    --dim:#7c8798; --ok:#4ade80; --warn:#fbbf24; --err:#f87171; --accent:#60a5fa;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:24px;background:var(--bg);color:var(--fg);
+       font:14px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
+  h1{font-size:16px;margin:0 0 4px;font-weight:600}
+  .sub{color:var(--dim);margin-bottom:20px;font-size:12px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:1100px}
+  @media(max-width:860px){.grid{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;
+         padding:14px;margin-bottom:16px}
+  .panel h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;
+            color:var(--dim);margin:0 0 12px;font-weight:600}
+  label{display:block;color:var(--dim);margin:10px 0 4px;font-size:12px}
+  input,button,textarea,select{font:inherit;background:#0b0d11;color:var(--fg);
+    border:1px solid var(--line);border-radius:6px;padding:7px 9px;width:100%}
+  input:focus,textarea:focus,select:focus{outline:1px solid var(--accent);border-color:var(--accent)}
+  button{background:#1e2430;cursor:pointer;margin-top:10px;transition:background .12s}
+  button:hover:not(:disabled){background:#27303f}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  textarea{min-height:90px;resize:vertical}
+  .row{display:flex;gap:8px}
+  .row>*{flex:1}
+  #status{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:6px;
+          background:#0b0d11;border:1px solid var(--line);margin-bottom:12px}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:none}
+  .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+  .dot.err{background:var(--err)}
+  #log{height:260px;overflow-y:auto;background:#0b0d11;border:1px solid var(--line);
+       border-radius:6px;padding:10px;font-size:12px;white-space:pre-wrap;word-break:break-word}
+  .t{color:var(--dim)}
+  .peer{color:var(--accent)}
+  .m-ok{color:var(--ok)}
+  .m-err{color:var(--err)}
+  .m-warn{color:var(--warn)}
+  .peers{list-style:none;margin:0;padding:0}
+  .peers li{display:flex;justify-content:space-between;gap:8px;padding:6px 8px;
+            border-radius:4px;background:#0b0d11;margin-bottom:4px;font-size:12px}
+  .peers .id{color:var(--accent)}
+  .hint{color:var(--dim);font-size:12px;margin-top:10px}
+  #dl a{display:block;margin-top:8px;color:var(--ok);word-break:break-all}
+</style>
+</head>
+<body>
+
+<h1>P2P Sync Demo</h1>
+<div class="sub">
+  WebRTC data channel. Dữ liệu đi trực tiếp giữa các browser, không qua server.
+  Signaling chỉ dùng để các peer tìm thấy nhau.
+</div>
+
+<div class="grid">
+  <div>
+    <div class="panel">
+      <h2>Phòng</h2>
+      <div id="status"><span class="dot" id="dot"></span><span id="statusText">chưa kết nối</span></div>
+
+      <label for="strategy">Signaling</label>
+      <select id="strategy">
+        <option value="ws-relay">Relay tự dựng (kiểm soát được)</option>
+        <option value="torrent">BitTorrent tracker công khai</option>
+        <option value="nostr">Nostr relay công khai</option>
+      </select>
+
+      <div id="relayBox">
+        <label for="relayUrl">Địa chỉ relay</label>
+        <input id="relayUrl" value="ws://127.0.0.1:8898" spellcheck="false">
+      </div>
+
+      <label for="appId">App ID (giống nhau ở mọi máy)</label>
+      <input id="appId" value="demo.ductnd.local" spellcheck="false">
+
+      <label for="roomName">Tên phòng</label>
+      <div class="row">
+        <input id="roomName" value="phong-1" spellcheck="false">
+        <button id="btnJoin" style="max-width:110px;margin-top:0">Join</button>
+      </div>
+
+      <label for="pass">Mật khẩu phòng (tuỳ chọn — mã hoá bắt tay)</label>
+      <input id="pass" placeholder="để trống nếu không cần" spellcheck="false">
+
+      <button id="btnLeave" disabled>Rời phòng</button>
+      <div class="hint">
+        Mở 2 cửa sổ — một thường, một ẩn danh (cùng profile sẽ chung userId).
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Peer đang kết nối (<span id="peerCount">0</span>)</h2>
+      <ul class="peers" id="peers"><li><span class="id">—</span><span>chưa có</span></li></ul>
+    </div>
+  </div>
+
+  <div>
+    <div class="panel">
+      <h2>Dữ liệu đồng bộ</h2>
+      <label for="shared">Nội dung dùng chung</label>
+      <textarea id="shared" placeholder="Gõ gì đó — sẽ hiện ở mọi máy trong phòng."></textarea>
+      <div class="hint" id="sharedBy">chưa có ai sửa</div>
+    </div>
+
+    <div class="panel">
+      <h2>Gửi file P2P</h2>
+      <input id="file" type="file">
+      <button id="btnSend" disabled>Gửi cho cả phòng</button>
+      <div class="hint" id="fileStatus">chọn file rồi bấm gửi</div>
+      <div id="dl"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Log</h2>
+      <div id="log"></div>
+      <button id="btnClear">Xoá log</button>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+// Ba chien luoc signaling, cung mot API room.*, chi khac cach peer tim nhau.
+const STRATEGIES = {
+  'ws-relay': 'https://cdn.jsdelivr.net/npm/@trystero-p2p/ws-relay@0.27.0/+esm',
+  torrent:    'https://cdn.jsdelivr.net/npm/@trystero-p2p/torrent@0.27.0/+esm',
+  nostr:      'https://cdn.jsdelivr.net/npm/trystero@0.27.0/+esm',
+}
+const mods = {}
+
+const $ = (id) => document.getElementById(id)
+
+let room = null
+let shared = null
+let drop = null
+
+function log(msg, cls = '') {
+  const el = $('log')
+  const line = document.createElement('div')
+  const t = new Date().toLocaleTimeString('vi-VN')
+  line.innerHTML = `<span class="t">${t}</span> ` +
+    (cls ? `<span class="${cls}">${esc(msg)}</span>` : esc(msg))
+  el.appendChild(line)
+  el.scrollTop = el.scrollHeight
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+}
+
+function setStatus(text, state) {
+  $('statusText').textContent = text
+  $('dot').className = 'dot' + (state === 'on' ? ' on' : state === 'err' ? ' err' : '')
+}
+
+const short = (id) => (id ? String(id).slice(0, 10) : '?')
+
+function fmtSize(n) {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / 1024 ** 2).toFixed(1)} MB`
+}
+
+// API 0.27: getPeers() tra ve Record<peerId, PeerInfo>
+function renderPeers() {
+  const list = $('peers')
+  const peers = room ? room.getPeers() : {}
+  const ids = Object.keys(peers)
+  $('peerCount').textContent = ids.length
+  if (!ids.length) {
+    list.innerHTML = '<li><span class="id">—</span><span>chưa có</span></li>'
+    return
+  }
+  list.innerHTML = ids.map((pid) => {
+    const info = peers[pid] || {}
+    return `<li><span class="id">${esc(short(pid))}</span>` +
+           `<span>${info.direct === false ? 'relay' : 'direct'}</span></li>`
+  }).join('')
+}
+
+async function join() {
+  const appId = $('appId').value.trim()
+  const name = $('roomName').value.trim()
+  if (!appId || !name) {
+    log('App ID và tên phòng không được để trống', 'm-err')
+    return
+  }
+
+  const strategy = $('strategy').value
+  const cfg = { appId }
+
+  // API 0.27: relayConfig.urls (KHONG phai relayUrls)
+  if (strategy === 'ws-relay') {
+    cfg.relayConfig = { urls: [$('relayUrl').value.trim()] }
+  }
+  const pw = $('pass').value
+  if (pw) cfg.password = pw
+
+  log(`join strategy=${strategy} appId=${appId} room=${name}${pw ? ' (có mật khẩu)' : ''}`)
+  setStatus('đang kết nối...', '')
+
+  try {
+    if (!mods[strategy]) mods[strategy] = await import(STRATEGIES[strategy])
+    const { joinRoom } = mods[strategy]
+    room = joinRoom(cfg, name)
+  } catch (e) {
+    log('joinRoom lỗi: ' + e.message, 'm-err')
+    setStatus('lỗi', 'err')
+    return
+  }
+
+  // API 0.27: handler nhan context object {peerId, userId, roles}
+  room.onPeerJoin((ctx) => {
+    log(`peer vào: ${short(ctx?.peerId)} (user ${short(ctx?.userId)})`, 'peer')
+    renderPeers()
+  })
+
+  room.onPeerLeave((ctx) => {
+    log(`peer rời: ${short(ctx?.peerId)}`, 'm-warn')
+    renderPeers()
+  })
+
+  if (typeof room.onError === 'function') {
+    room.onError((err) => log('room error: ' + (err?.message || err), 'm-err'))
+  }
+
+  // --- state dung chung ---
+  shared = room.makeState('shared', { text: '', by: '' })
+
+  shared.onChange((val, ctx) => {
+    if (document.activeElement !== $('shared')) {
+      $('shared').value = val?.text ?? ''
+    }
+    $('sharedBy').textContent = val?.by
+      ? `sửa bởi ${short(val.by)}${ctx?.peerId === undefined ? ' (bạn)' : ''}`
+      : 'chưa có ai sửa'
+  })
+
+  let timer = null
+  $('shared').oninput = () => {
+    clearTimeout(timer)
+    timer = setTimeout(async () => {
+      const self = await room.getSelf()
+      await shared.set({ text: $('shared').value, by: self.userId })
+    }, 150)
+  }
+
+  // --- gui file: chunked + progress ---
+  drop = room.makeAction('file')
+
+  // onReceive phai tra ve boolean de chap nhan/tu choi
+  drop.onReceive((ctx) => ctx.byteLength <= 200 * 1024 ** 2)
+
+  drop.onReceiveProgress((pct, ctx) => {
+    $('fileStatus').textContent =
+      `đang nhận ${ctx?.metadata?.name ?? '?'}: ${Math.round(pct * 100)}%`
+  })
+
+  drop.onMessage((bytes, ctx) => {
+    const name = ctx?.metadata?.name ?? 'received.bin'
+    const blob = new Blob([bytes])
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = name
+    a.textContent = `↓ tải ${name} (${fmtSize(blob.size)})`
+    $('dl').appendChild(a)
+    $('fileStatus').textContent = `đã nhận ${name}`
+    log(`nhận file ${name} (${blob.size} bytes) từ ${short(ctx?.peerId)}`, 'm-ok')
+  })
+
+  $('btnSend').disabled = false
+  $('btnJoin').disabled = true
+  $('btnLeave').disabled = false
+
+  renderPeers()
+
+  // poll nhe de cap nhat so peer (onPeerJoin khong phai luc nao cung du)
+  const poll = setInterval(() => {
+    if (!room) return clearInterval(poll)
+    renderPeers()
+    const n = Object.keys(room.getPeers()).length
+    if (n) setStatus(`đã nối ${n} peer`, 'on')
+  }, 1500)
+
+  setTimeout(() => {
+    const n = Object.keys(room.getPeers()).length
+    if (!n) setStatus('chờ peer... (mở thêm 1 tab ẩn danh)', '')
+  }, 3000)
+
+  log('đã join, chờ peer', 'm-ok')
+}
+
+function leave() {
+  if (room) { try { room.leave() } catch {} ; room = null }
+  shared = null; drop = null
+  $('btnJoin').disabled = false
+  $('btnLeave').disabled = true
+  $('btnSend').disabled = true
+  setStatus('đã rời phòng', '')
+  renderPeers()
+  log('đã rời phòng', 'm-warn')
+}
+
+$('strategy').onchange = () => {
+  $('relayBox').style.display = $('strategy').value === 'ws-relay' ? '' : 'none'
+}
+
+$('btnJoin').onclick = join
+$('btnLeave').onclick = leave
+$('btnClear').onclick = () => { $('log').innerHTML = '' }
+
+$('btnSend').onclick = async () => {
+  const f = $('file').files[0]
+  if (!f || !room || !drop) return
+  log(`gửi ${f.name} (${f.size} bytes)...`)
+  $('fileStatus').textContent = `đang gửi ${f.name}: 0%`
+  try {
+    await drop.send(f, {
+      metadata: { name: f.name },
+      onProgress: (p) => {
+        $('fileStatus').textContent = `đang gửi ${f.name}: ${Math.round(p * 100)}%`
+      },
+    })
+    $('fileStatus').textContent = `đã gửi ${f.name}`
+    log(`gửi xong ${f.name}`, 'm-ok')
+  } catch (e) {
+    $('fileStatus').textContent = 'gửi lỗi: ' + e.message
+    log('gửi file lỗi: ' + e.message, 'm-err')
+  }
+}
+
+log('sẵn sàng — bấm Join')
+</script>
+</body>
+</html>
