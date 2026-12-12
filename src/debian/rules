@@ -39,7 +39,9 @@ override_dh_auto_build:
 	# 3. Chạy PyInstaller để build file thực thi
 	# File thực thi sẽ nằm trong thư mục `dist/`
 	. venv/bin/activate && \
-	pyinstaller --onefile --name "ductn" ductn.py
+	pyinstaller --onefile --name "ductn" \
+		--add-data "utils/fleet_page.html:utils" \
+		ductn.py
 
 override_dh_install:
 	# Tạo thư mục đích nếu chưa tồn tại

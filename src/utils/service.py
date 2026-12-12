@@ -55,6 +55,9 @@ def d_service():
     #     target=_vm_info,
     # )
 
+    # ---- Fleet dashboard (chỉ đọc, chạy trong thread riêng) ----
+    _start_fleet_web()
+
     # ---- Chạy scheduler ----
     try:
         scheduler.run()
@@ -64,6 +67,34 @@ def d_service():
         logging.info("Shutting down service...")
         ctx.join_all(timeout=10)
         logging.info("Service stopped cleanly")
+
+
+def _start_fleet_web():
+    """Khởi động web dashboard trong thread riêng.
+
+    Chỉ-đọc, bind loopback mặc định. Không được làm chết service nếu cổng
+    bận hoặc thiếu quyền — dashboard là phụ, daemon là chính.
+    """
+    try:
+        from . import fleet_snapshot
+
+        cfg = fleet_snapshot.read_config()
+        if str(cfg.get("enabled", "true")).lower() in ("0", "false", "no", "off"):
+            logging.info("fleet: tắt trong %s", fleet_snapshot.FLEET_CONF_PATH)
+            return
+
+        def _run():
+            from . import fleet_web
+
+            try:
+                fleet_web.run(cfg)
+            except Exception as e:
+                logging.error("fleet: web server dừng: %s", e)
+
+        t = threading.Thread(target=_run, name="fleet_web", daemon=True)
+        t.start()
+    except Exception as e:
+        logging.error("fleet: không khởi động được: %s", e)
 
 
 def setup_signal_handlers(ctx: ServiceContext):

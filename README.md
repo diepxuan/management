@@ -131,7 +131,22 @@ Quy ước hiện tại:
 | File | `d_file_cleanpath` | Chuẩn hóa tên/path file |
 | VM | `d_vm_info`, `d_vm_sync` | Thông tin VM và sync DNS A record qua DNS API nội bộ |
 | Environment | `d_env_detect` | Detect VM/container/environment |
+| Fleet | `d_fleet_serve`, `d_fleet_snapshot`, `d_fleet_status` | Dashboard web trạng thái toàn bộ host |
 | Alias | `d_alias_ll` | Alias `ll` |
+
+### Fleet dashboard
+
+`ductnd` mở một web dashboard chỉ-đọc ở `http://127.0.0.1:8787` để xem trạng
+thái các host trong fleet. Xem chi tiết ở [docs/FLEET-DASHBOARD.md](docs/FLEET-DASHBOARD.md).
+
+```bash
+sudo ductn fleet:serve              # chạy trực tiếp, cổng 8787
+ductn fleet:serve --port 9000       # đổi cổng
+ductn fleet:snapshot --pretty       # xem dữ liệu thô của host này
+```
+
+Cấu hình ở `/etc/ductnd/fleet.conf` (không có file thì dùng mặc định an toàn:
+bind `127.0.0.1`, không token).
 
 `sudo ductn service:status` giữ nguyên output chi tiết của init system: `systemctl status ductnd` trên Linux và `launchctl print system/com.diepxuan.ductnd` trên macOS.
 
