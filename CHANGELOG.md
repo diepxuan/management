@@ -1,5 +1,50 @@
 # Changelog
 
+## 5.8.8 - 2026-12-12
+
+### Added
+
+- **Fleet dashboard chỉ-đọc.** Mở một trang web là thấy trạng thái toàn bộ
+  host: CPU, RAM, disk, ZFS, service, OS, uptime. `ductnd` tự đo chính nó và
+  phục vụ qua **một cổng** (HTTP cho trang và JSON, WebSocket cho cập nhật
+  trực tiếp). Chạy trong thread riêng của service, cổng bận hay lỗi cũng
+  không làm chết daemon.
+  - `sudo ductn fleet:serve` chạy trực tiếp, `ductn fleet:snapshot` xem dữ
+    liệu thô của máy hiện tại.
+  - Tài liệu: [docs/FLEET-DASHBOARD.md](docs/FLEET-DASHBOARD.md).
+- **Gossip giữa các agent**, để fleet trải được trên nhiều mạng khác nhau
+  gồm cả VPS cloud. Mỗi agent giữ kết nối **outbound** tới các seed trong
+  `peers` rồi forward snapshot mới hơn (hop ≤ 3). Máy sau NAT tham gia được
+  mà **không cần mở cổng nào**, và một agent bất kỳ trả về đủ cả fleet.
+  - Hai máy ở hai mạng khác nhau, chỉ cùng tới được một VPS, vẫn thấy nhau.
+  - Chống trùng kết nối: bên có `node_id` nhỏ hơn là bên gọi.
+  - Node ngừng báo cáo bị đánh dấu `stale`, **không bị xoá** — máy chết vẫn
+    hiện trên bảng thay vì biến mất.
+
+### Fixed
+
+- **LXC trên host Proxmox bị nhận là `pve`.** `is_proxmox()` chỉ xem kernel
+  có đuôi `-pve`, mà LXC thừa hưởng kernel của host. Nay kiểm tra
+  container/VM trước, và `pve` chỉ khi thật sự có `pvesh`.
+- **`libsysinfo.check_vm()` trả chuỗi `"none"`.** Hàm bỏ qua returncode của
+  `systemd-detect-virt -v`, mà lệnh này in `none` và trả mã 1. `"none"` là
+  chuỗi truthy nên mọi phép kiểm tra đều sai. Bộ thu thập dùng detector
+  riêng; không sửa `libsysinfo` để `vm:info` giữ nguyên hành vi.
+- **Mount trùng thiết bị bị liệt kê hai lần.** `/` và `/var` trên cùng
+  filesystem hiện như hai ổ riêng. Nay gộp theo `st_dev`.
+
+### Security
+
+- Dashboard bind `127.0.0.1` mặc định; bind ra ngoài mà chưa có token thì
+  **từ chối khởi động**.
+- `/agent` dùng `agent_token` riêng, tách khỏi token xem.
+- Module web không import tầng command: không có đường từ HTTP tới
+  `subprocess`.
+
+### Tests
+
+- 61 test mới cho fleet; toàn bộ suite **404 test**, không lỗi.
+
 ## 5.8.7 - 2026-11-26
 
 ### Removed

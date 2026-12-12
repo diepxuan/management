@@ -1,3 +1,44 @@
+diepxuan (5.8.8+ppa~1) noble; urgency=medium
+
+  * feat(fleet): add a read-only web dashboard that shows the whole fleet
+    from one page. `ductnd` collects its own state (CPU/RAM/disk/ZFS/
+    services/OS/uptime) and serves it over one port: HTTP for the page and
+    JSON, WebSocket for live updates.
+    - `fleet:serve` runs it standalone; the `ductnd` service starts it in
+      a background thread so a busy port or a crash never takes the daemon
+      down.
+    - `fleet:snapshot` prints the raw state of the current host.
+  * feat(fleet): gossip between agents, so the fleet can span several
+    networks (LAN plus cloud VPS). Each agent keeps an outbound connection
+    to the seeds in `peers` and forwards newer snapshots (hop <= 3), so a
+    host behind NAT joins without opening any port and any agent returns
+    the whole fleet. Two hosts in different networks that can only reach a
+    common VPS still see each other.
+    - Duplicate links are resolved deterministically: the side with the
+      smaller `node_id` dials.
+    - A node that stops reporting is marked `stale`, never removed, so a
+      dead machine stays visible instead of silently disappearing.
+  * feat(fleet): embed the page in the PyInstaller binary and bundle
+    `websockets>=12`. Debian trixie only ships 10.4, which lacks
+    `websockets.asyncio.server`, so the pip version is the one that ends
+    up in the package.
+  * fix(fleet): an LXC on a Proxmox host was detected as `pve` because
+    `is_proxmox()` only looks at the `-pve` kernel suffix, which an LXC
+    inherits from its host. Containers and VMs are now checked first, and
+    `pve` additionally requires `pvesh`.
+  * fix(fleet): `libsysinfo.check_vm()` returns the truthy string "none"
+    because it ignores the exit code of `systemd-detect-virt -v`. The
+    snapshot collector now uses its own detector instead of changing
+    `libsysinfo`, so `vm:info` keeps its existing behaviour.
+  * fix(fleet): mounts sharing a device were listed twice (`/` and
+    `/var` on the same filesystem looked like two full disks). They are
+    now merged by `st_dev`.
+  * test(fleet): 61 unit tests covering role detection, config parsing,
+    snapshot collection, token auth, link deduplication, hop limiting and
+    stale handling. The full suite is 404 tests.
+
+ -- Bot <bot@diepxuan.corp>  Sat, 12 Dec 2026 23:48:00 +0700
+
 diepxuan (5.8.7+ppa~1) noble; urgency=medium
 
   * chore(cleanup): delete all 17 remaining bash files in src/var/lib
