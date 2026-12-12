@@ -184,8 +184,24 @@ liệu tươi nhất.
 **Chặn trần 400 khách** (`_PVE_MAX_GUESTS`) để một cluster lớn không làm
 phình view gửi qua gossip.
 
+**Giới hạn message phải lớn hơn dữ liệu, và chỗ này đã từng sai.** Bản đầu
+đặt `max_size=64 KB`. Đo thực tế: 400 khách cho ra view **104 KB** và
+snapshot gửi giữa hai agent là **92 KB**. Hub nhận `1009 message too big`
+rồi cắt kết nối — node PVE biến mất khỏi bảng mà không có lỗi rõ ràng nào.
+Nay là 2 MB (`MAX_MESSAGE`), có test chặn hồi quy.
+
+**View không nhân bản khách.** Mỗi node PVE báo cả cluster, nên nếu giữ
+`guests` trong từng node thì view phình gấp số node. `Store.view()` gom lên
+top-level `guests`, gộp theo `vmid`, và mỗi node chỉ còn `guest_count`.
+
 **Trạng thái hiển thị đúng:** `running`, `stopped`, và `template` (template
 không phải "đã tắt"). Cả ba từng dễ bị gộp làm một.
+
+**Clone VM làm trùng `node_id`.** Hai máy clone từ cùng một template dùng
+chung `/etc/machine-id`, nên `_node_id()` trả về cùng một giá trị và hai
+agent từ chối nhau như "kết nối trùng". Triệu chứng chỉ là "không thấy node
+kia", rất khó đoán. Nay có cảnh báo rõ trong log, kèm gợi ý đặt
+`DUCTN_NODE_ID` khác nhau trên mỗi máy.
 
 ### Kiểm chứng
 
@@ -256,7 +272,7 @@ dòng trùng số liệu, người đọc tưởng có hai ổ. Sửa: gộp the
 ## Kiểm chứng
 
 ```bash
-src/venv/bin/python tests/run.py unit    # 414 test, có 71 test cho fleet
+src/venv/bin/python tests/run.py unit    # 419 test, có 76 test cho fleet
 ```
 
 Đã chạy thật:
@@ -269,6 +285,8 @@ src/venv/bin/python tests/run.py unit    # 414 test, có 71 test cho fleet
 | Token đúng (query và Bearer) | 200 |
 | Bind `0.0.0.0` không token | Bị từ chối, có thông báo rõ |
 | PyInstaller onefile | Build OK, trang nhúng, websockets bundle |
+| Gossip snapshot 400 khách | Hub nhận đủ, view 104 KB, node PVE hiện ra |
+| Hub giới hạn 64 KB (bản cũ) | `1009 message too big`, node PVE mất hẳn |
 | Gossip chuỗi A—B—C | A chỉ nối B nhưng trả về đủ 3 node |
 | Kill B (trung gian) | A và C vẫn đủ 3 node, node mất liên lạc `stale` |
 | 2 mạng khác nhau cùng gọi VPS | Cả hai thấy nhau qua VPS relay |

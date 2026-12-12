@@ -37,6 +37,10 @@ log = logging.getLogger(__name__)
 PAGE_NAME = "fleet_page.html"
 PROTOCOL = 1
 
+# Một cluster 400 khách cho ra view ~185 KB. Để 64 KB như bản đầu sẽ
+# khiến kết nối bị cắt giữa chừng khi cluster lớn dần.
+MAX_MESSAGE = 2 * 1024 * 1024
+
 
 def _page_html():
     """Đọc index.html, chịu được cả chạy từ source lẫn PyInstaller onefile."""
@@ -131,10 +135,42 @@ class Store:
 
     def view(self):
         now = time.time()
+        limit = max(15, self.interval * 3)
         nodes = []
+        seen = {}
+
         for snap in self.nodes.values():
             age = round(now - snap.get("ts", 0), 1)
-            nodes.append({**snap, "age": age, "stale": age > max(15, self.interval * 3)})
+            stale = age > limit
+
+            host = dict(snap)
+            # Mỗi node PVE báo cá C cluster, nên giữ guests trong từng node sẽ
+            # nhân bản dữ liệu theo số node. Gom một lần ở đây, và chỉ giữ
+            # node nào có dữ liệu tươi nhất cho mỗi vmid.
+            guests = host.pop("guests", None) or []
+            host["guest_count"] = len(guests)
+
+            pve = host.get("pve")
+            if isinstance(pve, dict) and "guests" in pve:
+                pve = {k: v for k, v in pve.items() if k != "guests"}
+                host["pve"] = pve
+
+            nodes.append({**host, "age": age, "stale": stale})
+
+            for g in guests:
+                if not isinstance(g, dict):
+                    continue
+                vmid = g.get("vmid")
+                if not vmid:
+                    continue
+                old = seen.get(vmid)
+                if old is None or snap.get("ts", 0) > old[1]:
+                    seen[vmid] = (g, snap.get("ts", 0), age, stale)
+
+        guests_out = []
+        for vmid, (g, _ts, age, stale) in seen.items():
+            guests_out.append({**g, "age": age, "stale": stale})
+        guests_out.sort(key=lambda g: (g.get("node", ""), g.get("vmid", 0)))
 
         return {
             "gateway": self.self_id,
@@ -144,6 +180,7 @@ class Store:
             "uptime": int(now - self.started),
             "protocol": PROTOCOL,
             "nodes": sorted(nodes, key=lambda n: (n.get("role") != "pve", n.get("hostname", ""))),
+            "guests": guests_out,
         }
 
     # ---------------- vòng đời ----------------
@@ -152,6 +189,13 @@ class Store:
         # collect() gọi subprocess (systemctl, zpool, dpkg-query) nên phải
         # chạy ngoài event loop để không chặn client khác.
         snap = await asyncio.to_thread(fleet_snapshot.collect)
+        if snap.get("node_id") != self.self_id:
+            log.warning(
+                "fleet: snapshot mang node_id %r nhưng agent là %r — bản thân máy "
+                "này sẽ không được chia sẻ",
+                snap.get("node_id"),
+                self.self_id,
+            )
         self.merge(snap)
         await self.broadcast()
 
@@ -213,7 +257,17 @@ class Store:
 
         Trả về False nếu kết nối này không được giữ (phải đóng).
         """
-        if not peer_id or peer_id == self.self_id:
+        if not peer_id:
+            return False
+        if peer_id == self.self_id:
+            # Thường gặp khi clone VM/CT: hai máy dùng chung /etc/machine-id.
+            # Không cảnh báo thì triệu chứng chỉ là "không thấy node kia",
+            # rất khó đoán nguyên nhân.
+            log.warning(
+                "fleet: peer %s trùng node_id với chính máy này — có thể hai máy "
+                "dùng chung /etc/machine-id. Đặt DUCTN_NODE_ID khác nhau.",
+                str(peer_id)[:12],
+            )
             return False
 
         if self.peers.get(peer_id) is not None:
@@ -285,7 +339,7 @@ class Store:
                     ping_interval=20,
                     ping_timeout=20,
                     open_timeout=10,
-                    max_size=64 * 1024,
+                    max_size=MAX_MESSAGE,
                 ) as ws:
                     await ws.send(
                         json.dumps({"type": "hello", "node_id": self.self_id, "protocol": PROTOCOL})
@@ -474,7 +528,7 @@ async def _run_server(cfg, page):
             process_request=process_request,
             ping_interval=20,
             ping_timeout=20,
-            max_size=64 * 1024,
+            max_size=MAX_MESSAGE,
         ):
             await asyncio.Future()
     finally:

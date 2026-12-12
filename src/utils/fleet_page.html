@@ -114,6 +114,7 @@
   var nodes = new Map()      // node_id -> snapshot
   var links = new Map()      // base URL -> {ws, state}
   var peerInfo = { gateway: '', connected: 0, configured: 0 }
+  var pveGuests = []
   var sortKey = 'hostname'
   var sortAsc = true
 
@@ -175,6 +176,7 @@
       var data
       try { data = JSON.parse(ev.data) } catch (e) { return }
       if (!data || !data.nodes) return
+      pveGuests = data.guests || []
       var now = Date.now() / 1000
       data.nodes.forEach(function (n) {
         if (!n || !n.node_id) return
@@ -206,6 +208,7 @@
         if (d && d.nodes) {
           var now = Date.now() / 1000
           d.nodes.forEach(function (n) { if (n.node_id) { n._seen = now; nodes.set(n.node_id, n) } })
+          pveGuests = d.guests || []
         }
         if (d) {
           peerInfo = {
@@ -235,21 +238,11 @@
     }
   }
 
-  // Gop khach cua moi node PVE. Moi node PVE bao CA cluster, nen phai
-  // khu trung theo vmid va lay ban tu node co du lieu tuoi nhat.
-  function renderGuests(hosts, filter) {
-    var byId = {}
-    hosts.forEach(function (h) {
-      var list = h.guests || []
-      if (!list.length) return
-      var age = h._age || 0
-      list.forEach(function (g) {
-        var cur = byId[g.vmid]
-        if (!cur || age < cur._age) byId[g.vmid] = Object.assign({}, g, { _age: age })
-      })
-    })
+  // Server da gop khach cua moi node PVE theo vmid va tinh san age/stale,
+  // nen o day chi con loc va ve.
+  function renderGuests(filter) {
+    var arr = pveGuests.slice()
 
-    var arr = Object.keys(byId).map(function (k) { return byId[k] })
     if (filter) {
       arr = arr.filter(function (g) {
         return ((g.name || '') + ' ' + g.vmid + ' ' + (g.node || '') + ' ' +
@@ -274,10 +267,9 @@
     document.getElementById('gbody').innerHTML = arr.map(function (g) {
       var cpu = g.cpu_pct || 0
       var memPct = g.maxmem ? (g.mem / g.maxmem) * 100 : 0
-      var stale = g._age > 15
       var st = g.template ? 'template' : (g.status || '?')
       var stCls = st === 'running' ? 'on' : (st === 'template' ? 'dim' : 'off')
-      return '<tr class="' + (stale ? 'stale' : '') + '">' +
+      return '<tr class="' + (g.stale ? 'stale' : '') + '">' +
         '<td>' + g.vmid + '</td>' +
         '<td>' + esc(g.name) + '</td>' +
         '<td><span class="role ' + (g.type === 'lxc' ? 'lxc' : 'vm') + '">' + esc(g.type) + '</span></td>' +
@@ -359,7 +351,7 @@
     document.getElementById('conn').innerHTML =
       '<span class="dot ' + cls + '"></span>' + on + '/' + total + ' kết nối'
 
-    renderGuests(Array.from(nodes.values()), filter)
+    renderGuests(filter)
 
     document.getElementById('foot').textContent =
       'gateway: ' + (peerInfo.gateway || '?') +
