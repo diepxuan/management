@@ -223,6 +223,66 @@ class TestGossipMerge(unittest.TestCase):
         self.assertIn("peers_configured", v)
 
 
+class TestFleetUrl(unittest.TestCase):
+    """fleet:url phải in ra URL mở được bằng trình duyệt."""
+
+    def setUp(self):
+        from utils import fleet_serve
+        self.build = fleet_serve.build_url
+
+    def test_dung_public_url_khi_co(self):
+        u = self.build({"public_url": "https://fleet.diepxuan.io.vn", "token": "t1"})
+        self.assertEqual(u, "https://fleet.diepxuan.io.vn?token=t1")
+
+    def test_bo_dau_gach_cheo_cuoi(self):
+        u = self.build({"public_url": "https://fleet.diepxuan.io.vn/", "token": "t1"})
+        self.assertEqual(u, "https://fleet.diepxuan.io.vn?token=t1")
+
+    def test_khong_co_public_url_thi_dung_listen_va_port(self):
+        u = self.build({"listen": "127.0.0.1", "port": "8787", "token": ""})
+        self.assertEqual(u, "http://127.0.0.1:8787")
+
+    def test_bind_0_0_0_0_khong_go_vao_duoc_trinh_duyet(self):
+        u = self.build({"listen": "0.0.0.0", "port": "9000", "token": ""})
+        self.assertEqual(u, "http://127.0.0.1:9000")
+
+    def test_no_token_khi_chua_dat(self):
+        u = self.build({"public_url": "https://x.vn", "token": ""})
+        self.assertEqual(u, "https://x.vn")
+
+    def test_no_token_khi_yeu_cau(self):
+        u = self.build({"public_url": "https://x.vn", "token": "abc"}, with_token=False)
+        self.assertEqual(u, "https://x.vn")
+
+    def test_token_duoc_ma_hoa(self):
+        u = self.build({"public_url": "https://x.vn", "token": "a b&c"})
+        self.assertNotIn(" ", u)
+        self.assertIn("token=a%20b%26c", u)
+
+    def test_public_url_da_co_san_query(self):
+        u = self.build({"public_url": "https://x.vn/p?k=1", "token": "t"})
+        self.assertEqual(u, "https://x.vn/p?k=1&token=t")
+
+    def test_read_config_doc_public_url(self):
+        import tempfile
+        from utils import fleet_snapshot
+        with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False) as f:
+            f.write("[fleet]\npublic_url = https://fleet.diepxuan.io.vn\ntoken = abc\n")
+            path = f.name
+        old = os.environ.get("DUCTN_FLEET_CONF")
+        os.environ["DUCTN_FLEET_CONF"] = path
+        try:
+            cfg = fleet_snapshot.read_config()
+            self.assertEqual(cfg["public_url"], "https://fleet.diepxuan.io.vn")
+            self.assertEqual(self.build(cfg), "https://fleet.diepxuan.io.vn?token=abc")
+        finally:
+            if old is None:
+                os.environ.pop("DUCTN_FLEET_CONF", None)
+            else:
+                os.environ["DUCTN_FLEET_CONF"] = old
+            os.unlink(path)
+
+
 @unittest.skipUnless(HAS_WS, "cần websockets>=12")
 class TestViewGuests(unittest.TestCase):
     """View phải gộp khách PVE, không nhân bản theo số node."""

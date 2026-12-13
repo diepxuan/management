@@ -511,6 +511,7 @@ def read_config():
         "interval": "3",
         "tls_verify": "true",
         "hop_limit": "3",
+        "public_url": "",
     }
 
     # Cho phép đổi đường dẫn config qua env — dùng cho test và cho nhiều
@@ -526,6 +527,7 @@ def read_config():
             for key in (
                 "enabled", "listen", "port", "token", "agent_token",
                 "gateway", "interval", "tls_verify", "hop_limit",
+                "public_url",
             ):
                 if key in s:
                     cfg[key] = s[key].strip()
