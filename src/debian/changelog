@@ -1,3 +1,39 @@
+diepxuan (5.8.9+ppa~1) noble; urgency=medium
+
+  * feat(fleet): the fleet dashboard now shows the Proxmox guests. When the
+    agent runs on a PVE node it calls `pvesh` locally and reports every VM
+    and container of the cluster, not just its own host.
+    - `pvesh get /cluster/resources --type vm`, `/nodes` and `/cluster/status`
+    - Nothing is opened and no API token is needed: the data leaves the node
+      through the same outbound gossip connection as everything else, which
+      is the only option for a node that accepts no inbound traffic.
+    - The result is cached for 30 seconds. `pvesh` starts a Perl process on
+      every call (~200-400ms), so polling it every 3 seconds would slow down
+      the node it is measuring. Host metrics still refresh every 3 seconds.
+    - Only a node with role `pve` runs these commands; every other host
+      returns an empty block and runs nothing.
+  * fix(fleet): the WebSocket message limit was 64 KB, which silently broke
+    gossip once a cluster grew. A 400-guest cluster produces a 104 KB view
+    and a 92 KB snapshot between agents; the hub answered `1009 message too
+    big` and dropped the connection, so the PVE node disappeared from the
+    table with no visible error. The limit is now 2 MB. Note that `max_size`
+    only applies to received messages, which is why the bug never showed up
+    when a browser loaded the page.
+  * fix(fleet): the view duplicated guests once per PVE node. Every PVE node
+    reports the whole cluster, so keeping `guests` inside each node made the
+    view grow with the number of nodes. `Store.view()` now collects them into
+    a single top-level list, de-duplicated by `vmid`, keeping the entry from
+    the node with the freshest data; each node only reports `guest_count`.
+  * fix(fleet): warn when a peer presents the same `node_id` as the local
+    host. Cloned VMs and containers share `/etc/machine-id`, so two agents
+    reject each other as a duplicate link and the only symptom is "the other
+    node is missing". The log now names the cause and points at
+    `DUCTN_NODE_ID`. A snapshot whose `node_id` differs from the agent's own
+    id also produces a warning, because that host would never be shared.
+  * test(fleet): 76 unit tests for the fleet code, 419 in the full suite.
+
+ -- Bot <bot@diepxuan.corp>  Sun, 13 Dec 2026 18:54:00 +0700
+
 diepxuan (5.8.8+ppa~1) noble; urgency=medium
 
   * feat(fleet): add a read-only web dashboard that shows the whole fleet

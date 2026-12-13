@@ -1,5 +1,40 @@
 # Changelog
 
+## 5.8.9 - 2026-12-13
+
+### Added
+
+- **Dashboard hiện VM/LXC của Proxmox.** Khi agent chạy trên node PVE, nó
+  gọi `pvesh` tại chỗ và lấy **toàn bộ** VM/CT của cluster: VMID, tên, loại,
+  node, trạng thái, CPU, RAM, disk, uptime.
+  - Không mở cổng nào, không cần API token — dữ liệu đi ra bằng chính kết
+    nối outbound gossip như mọi thứ khác. Đây là đường duy nhất cho node
+    không cho ai kết nối vào.
+  - Cache riêng 30 giây. `pvesh` khởi tạo một tiến trình Perl mỗi lần gọi
+    (~200-400ms), nên gọi mỗi 3 giây sẽ làm chậm chính node đang đo. Số liệu
+    host vẫn cập nhật 3 giây.
+  - Chỉ node có role `pve` mới chạy các lệnh này.
+
+### Fixed
+
+- **Giới hạn message 64 KB làm gossip hỏng âm thầm.** Cluster 400 khách cho
+  ra view 104 KB và snapshot giữa hai agent 92 KB; hub trả
+  `1009 message too big` rồi cắt kết nối, nên **node PVE biến mất khỏi bảng
+  mà không có lỗi nào hiện ra**. Nay là 2 MB.
+  `max_size` chỉ áp cho message **nhận vào** — đó là lý do lỗi không lộ khi
+  trình duyệt tải trang, chỉ lộ ở đường agent-to-agent.
+- **View nhân bản khách theo số node PVE.** Mỗi node PVE báo cả cluster, nên
+  giữ `guests` trong từng node làm view phình gấp N lần. Nay gom lên
+  top-level, gộp theo `vmid`, lấy bản từ node có dữ liệu tươi nhất.
+- **Cảnh báo khi peer trùng `node_id`.** Clone VM/CT dùng chung
+  `/etc/machine-id` nên hai agent từ chối nhau, mà triệu chứng chỉ là "không
+  thấy node kia". Log nay nói rõ nguyên nhân và gợi ý `DUCTN_NODE_ID`.
+  Snapshot mang `node_id` khác agent cũng cảnh báo.
+
+### Tests
+
+- 76 test cho fleet; toàn bộ suite **419 test**, không lỗi.
+
 ## 5.8.8 - 2026-12-12
 
 ### Added
