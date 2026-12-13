@@ -544,6 +544,22 @@ ls -la $dists_dir
 end_group
 
 start_group Publish Package to Launchpad
+
+# dput lên Launchpad đang TẮT. Lý do:
+#   - Bước dput fail với "Please consult dput.cf(5)" cho mọi source.changes
+#     (xem log run 49106867787), nên nó chỉ tạo warning, không publish được gì.
+#   - Kênh publish thật là reprepro trong diepxuan/.github
+#     (debian-package-ppa.yml), không phải Launchpad.
+# Bật lại bằng cách đặt biến DPUT_ENABLED=true khi chạy build.sh.
+DPUT_ENABLED=${DPUT_ENABLED:-false}
+
+if [[ "${DPUT_ENABLED}" != "true" ]]; then
+    echo "dput is disabled (DPUT_ENABLED=${DPUT_ENABLED}); skipping Launchpad upload."
+    echo "Publishing is handled by reprepro in diepxuan/.github instead."
+    end_group
+    exit 0
+fi
+
 case "${GITHUB_EVENT_NAME:-local}" in
     push|release|workflow_dispatch)
         ;;
