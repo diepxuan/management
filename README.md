@@ -6,7 +6,8 @@
 
 - **Package source:** `diepxuan`
 - **Package chính:** `ductn`
-- **Package phụ:** `ductn-ll`, `ductn-m2`, `ductn-lar`
+- **Package phụ (build tại đây):** `ductn-ll`
+- **Package phụ (đã tách repo riêng):** `ductn-lar` ([diepxuan/ductn-lar](https://github.com/diepxuan/ductn-lar)), `ductn-m2` ([diepxuan/ductn-m2](https://github.com/diepxuan/ductn-m2))
 - **Version hiện tại:** `5.8.10+ppa~1`
 - **CLI mới:** Python, entrypoint `src/ductn.py`
 - **Legacy CLI:** Bash scripts trong `src/var/lib/`
