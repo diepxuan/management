@@ -7,7 +7,7 @@
 - **Package source:** `diepxuan`
 - **Package chính:** `ductn`
 - **Package phụ:** `ductn-ll`, `ductn-m2`, `ductn-lar`
-- **Version hiện tại:** `5.8.9+ppa~1`
+- **Version hiện tại:** `5.8.10+ppa~1`
 - **CLI mới:** Python, entrypoint `src/ductn.py`
 - **Legacy CLI:** Bash scripts trong `src/var/lib/`
 - **Migration tracking:** `TASKS.md`
@@ -27,7 +27,7 @@ Package này gom các công cụ vận hành hệ thống nội bộ DiepXuan:
 
 ## Phiên bản hiện tại
 
-`5.8.9+ppa~1` — xem [CHANGELOG.md](CHANGELOG.md) và [`src/debian/changelog`](src/debian/changelog).
+`5.8.10+ppa~1` — xem [CHANGELOG.md](CHANGELOG.md) và [`src/debian/changelog`](src/debian/changelog).
 
 Lịch sử: [`docs/UPDATE-2026-07-05-release-5.7.1.md`](docs/UPDATE-2026-07-05-release-5.7.1.md), [`docs/UPDATE-2026-07-02-split-wrapper-packages.md`](docs/UPDATE-2026-07-02-split-wrapper-packages.md).
 
@@ -131,7 +131,7 @@ Quy ước hiện tại:
 | File | `d_file_cleanpath` | Chuẩn hóa tên/path file |
 | VM | `d_vm_info`, `d_vm_sync` | Thông tin VM và sync DNS A record qua DNS API nội bộ |
 | Environment | `d_env_detect` | Detect VM/container/environment |
-| Fleet | `d_fleet_serve`, `d_fleet_snapshot`, `d_fleet_status` | Dashboard web trạng thái toàn bộ host |
+| Fleet | `d_fleet_serve`, `d_fleet_snapshot`, `d_fleet_status`, `d_fleet_url` | Dashboard web trạng thái toàn bộ host |
 | Alias | `d_alias_ll` | Alias `ll` |
 
 ### Fleet dashboard
@@ -143,10 +143,14 @@ thái các host trong fleet. Xem chi tiết ở [docs/FLEET-DASHBOARD.md](docs/F
 sudo ductn fleet:serve              # chạy trực tiếp, cổng 8787
 ductn fleet:serve --port 9000       # đổi cổng
 ductn fleet:snapshot --pretty       # xem dữ liệu thô của host này
+ductn fleet:url                     # in URL dashboard kèm token
+xdg-open "$(ductn fleet:url)"       # mở thẳng bằng trình duyệt
 ```
 
 Cấu hình ở `/etc/ductnd/fleet.conf` (không có file thì dùng mặc định an toàn:
-bind `127.0.0.1`, không token).
+bind `127.0.0.1`, không token). Đặt `public_url` nếu dashboard nằm sau
+domain/tunnel, khi đó `ductn fleet:url` in đúng địa chỉ công khai thay vì
+địa chỉ bind.
 
 `sudo ductn service:status` giữ nguyên output chi tiết của init system: `systemctl status ductnd` trên Linux và `launchctl print system/com.diepxuan.ductnd` trên macOS.
 

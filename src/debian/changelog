@@ -1,3 +1,22 @@
+diepxuan (5.8.10+ppa~1) noble; urgency=medium
+
+  * feat(fleet): add `ductn fleet:url` to print the dashboard address with
+    the token already attached. Opening the bare hostname returns a 401 JSON
+    body, which is correct but looks like a broken deployment; copying the
+    token out of the config by hand is easy to get wrong.
+    - `ductn fleet:url` prints one line on stdout, so it pipes:
+      `xdg-open "$(ductn fleet:url)"`
+    - `--no-token` prints only the address
+    - new `public_url` setting in /etc/ductnd/fleet.conf is preferred, since
+      the dashboard usually sits behind a tunnel and the bound address is not
+      what a browser should open; without it the URL is built from
+      `listen` + `port`, and `0.0.0.0` is shown as `127.0.0.1` because that
+      is a bind address, not a reachable one
+    - the token is percent-encoded, and an existing query string is kept
+  * test(fleet): 9 unit tests for the URL builder and the new setting.
+
+ -- Bot <bot@diepxuan.corp>  Sun, 13 Dec 2026 20:15:00 +0700
+
 diepxuan (5.8.9+ppa~1) noble; urgency=medium
 
   * feat(fleet): the fleet dashboard now shows the Proxmox guests. When the

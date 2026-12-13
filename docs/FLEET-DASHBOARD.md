@@ -48,7 +48,26 @@ Biến môi trường dùng cho test và cho nhiều instance trên một máy:
 | Biến | Ý nghĩa |
 |---|---|
 | `DUCTN_FLEET_CONF` | Đổi đường dẫn file config |
+| `public_url` | Địa chỉ công khai, dùng cho `fleet:url` (ví dụ `https://fleet.diepxuan.io.vn`) |
 | `DUCTN_NODE_ID` | Ghi đè node id (cần khi clone VM trùng machine-id) |
+
+## Mở dashboard
+
+Trang cần token, nên mở bằng tay rất dễ sai. Lệnh này in ra URL đầy đủ:
+
+```bash
+ductn fleet:url                 # https://fleet.diepxuan.io.vn?token=...
+ductn fleet:url --no-token      # chỉ địa chỉ, không kèm token
+xdg-open "$(ductn fleet:url)"
+```
+
+`fleet:url` lấy `public_url` trong `/etc/ductnd/fleet.conf`; không có thì
+dựng từ `listen` + `port` (`0.0.0.0` được đổi thành `127.0.0.1` vì đó là
+địa chỉ bind, không phải địa chỉ gõ vào trình duyệt). Lệnh chỉ in đúng một
+dòng URL ra stdout nên dùng được trong pipe.
+
+Lưu ý: mở **trần** địa chỉ mà không có `?token=` sẽ trả `401` dạng JSON —
+đúng về bảo mật, nhưng trông như lỗi. Dùng `fleet:url` để tránh.
 
 ## API
 

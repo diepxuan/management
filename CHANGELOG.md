@@ -1,5 +1,24 @@
 # Changelog
 
+## 5.8.10 - 2026-12-13
+
+### Added
+
+- **`ductn fleet:url`** — in URL dashboard kèm token, mở được ngay.
+  Mở trần địa chỉ mà không có token sẽ trả `401` dạng JSON: đúng về bảo mật
+  nhưng trông như hệ thống hỏng, và chép token bằng tay rất dễ sai.
+  - `ductn fleet:url` in một dòng, pipe được: `xdg-open "$(ductn fleet:url)"`
+  - `--no-token` chỉ in địa chỉ
+  - Có thêm khoá `public_url` trong `/etc/ductnd/fleet.conf`, ưu tiên dùng
+    vì dashboard thường nằm sau tunnel — địa chỉ bind không phải địa chỉ
+    mở bằng trình duyệt. Không đặt thì dựng từ `listen` + `port`, và
+    `0.0.0.0` được hiển thị thành `127.0.0.1`.
+  - Token được mã hoá URI, query sẵn có trong `public_url` được giữ nguyên.
+
+### Tests
+
+- Thêm 9 test cho phần dựng URL và khoá cấu hình mới; toàn bộ **428 test**.
+
 ## 5.8.9 - 2026-12-13
 
 ### Added

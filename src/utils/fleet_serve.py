@@ -3,10 +3,12 @@
 
 ``ductn fleet:serve``    chạy web server (blocking) để xem trạng thái fleet
 ``ductn fleet:snapshot`` in snapshot JSON của host hiện tại (để debug)
+``ductn fleet:url``      in URL dashboard kèm token để mở bằng trình duyệt
 """
 
 import json
 import logging
+from urllib.parse import quote
 
 from .registry import register_command
 from . import fleet_snapshot
@@ -56,3 +58,40 @@ def d_fleet_snapshot(args=None):
     snap = fleet_snapshot.collect()
     pretty = "--pretty" in (args or [])
     print(json.dumps(snap, ensure_ascii=False, indent=1 if pretty else None))
+
+
+def build_url(cfg, with_token=True):
+    """Dựng URL dashboard từ cấu hình.
+
+    ``public_url`` được ưu tiên: dashboard thường nằm sau tunnel/domain chứ
+    không phải địa chỉ bind. Không có thì đoán từ listen + port.
+    """
+    base = (cfg.get("public_url") or "").strip().rstrip("/")
+
+    if not base:
+        host = (cfg.get("listen") or "127.0.0.1").strip()
+        # Bind 0.0.0.0 là "nghe mọi mặt", không phải địa chỉ gõ vào trình duyệt
+        if host in ("", "0.0.0.0", "::", "[::]"):
+            host = "127.0.0.1"
+        base = "http://%s:%s" % (host, cfg.get("port") or "8787")
+
+    token = (cfg.get("token") or "").strip()
+    if not with_token or not token:
+        return base
+
+    sep = "&" if "?" in base else "?"
+    return "%s%stoken=%s" % (base, sep, quote(token))
+
+
+@register_command
+def d_fleet_url(args=None):
+    """In URL của fleet dashboard, kèm token nếu đã đặt.
+
+    Usage: ductn fleet:url [--no-token]
+
+    Chỉ in đúng URL ra stdout nên dùng được trong pipe:
+
+        xdg-open "$(ductn fleet:url)"
+    """
+    url = build_url(fleet_snapshot.read_config(), with_token="--no-token" not in (args or []))
+    print(url)
