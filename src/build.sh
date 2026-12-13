@@ -504,10 +504,12 @@ dpkg-buildpackage --force-sign || dpkg-buildpackage --force-sign -d
 dpkg-buildpackage --force-sign -S || dpkg-buildpackage --force-sign -S -d
 end_group
 
-for package_source in \
-    "$pwd_dir/packages/ductn-ll" \
-    "$pwd_dir/packages/ductn-m2" \
-    "$pwd_dir/packages/ductn-lar"; do
+# ductn-lar và ductn-m2 đã tách sang repo riêng (diepxuan/ductn-lar,
+# diepxuan/ductn-m2) và build trong submodule tương ứng của PPA. Lý do tách:
+# chúng giữ version cố định 1.0.0+ppa~1 ở đây, nên reprepro bỏ qua mọi lần
+# rebuild sau lần đầu ("Skipping inclusion ... as it has already ...") và
+# chúng chỉ lên được 4/10 codename. Chỉ còn ductn-ll build tại chỗ.
+for package_source in "$pwd_dir/packages/ductn-ll"; do
     if [[ ! -f "$package_source/debian/changelog" ]]; then
         error "Missing package source: $package_source"
         exit 1
