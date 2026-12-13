@@ -223,6 +223,62 @@ class TestGossipMerge(unittest.TestCase):
         self.assertIn("peers_configured", v)
 
 
+@unittest.skipUnless(HAS_WS, "cần websockets>=12")
+class TestViewGuests(unittest.TestCase):
+    """View phải gộp khách PVE, không nhân bản theo số node."""
+
+    def setUp(self):
+        fleet_snapshot._STATIC.clear()
+        os.environ["DUCTN_NODE_ID"] = "self"
+        self.store = fleet_web.Store({"interval": "3", "hop_limit": "3", "peers": []})
+
+    def tearDown(self):
+        fleet_snapshot._STATIC.clear()
+        os.environ.pop("DUCTN_NODE_ID", None)
+
+    def _snap(self, nid, ts, guests, seq=1):
+        return {"node_id": nid, "hostname": nid, "ts": ts, "seq": seq,
+                "role": "pve", "guests": guests}
+
+    def test_gop_khach_tu_nhieu_node_pve(self):
+        g = [{"vmid": 100, "name": "a", "type": "lxc", "node": "pve1", "status": "running"},
+             {"vmid": 101, "name": "b", "type": "lxc", "node": "pve1", "status": "running"}]
+        now = __import__("time").time()
+        # Hai node PVE cùng báo cả cluster -> mỗi vmid chỉ được xuất hiện một lần
+        self.store.merge(self._snap("pve1", now, g))
+        self.store.merge(self._snap("pve3", now, g))
+
+        v = self.store.view()
+        self.assertEqual(len(v["guests"]), 2)
+        self.assertEqual(sorted(x["vmid"] for x in v["guests"]), [100, 101])
+
+    def test_node_khong_mang_guests_rieng(self):
+        now = __import__("time").time()
+        self.store.merge(self._snap("pve1", now, [{"vmid": 1, "name": "x", "type": "lxc"}]))
+        node = [n for n in self.store.view()["nodes"] if n["node_id"] == "pve1"][0]
+        self.assertNotIn("guests", node, "guests phải được gom lên top-level")
+        self.assertEqual(node["guest_count"], 1)
+
+    def test_lay_ban_tuoi_hon_khi_trung_vmid(self):
+        now = __import__("time").time()
+        self.store.merge(self._snap("pve1", now - 10, [{"vmid": 7, "name": "cu", "type": "lxc", "node": "pve1"}]))
+        self.store.merge(self._snap("pve3", now, [{"vmid": 7, "name": "moi", "type": "lxc", "node": "pve3"}]))
+        g = [x for x in self.store.view()["guests"] if x["vmid"] == 7][0]
+        self.assertEqual(g["name"], "moi")
+
+    def test_guest_co_age_va_stale(self):
+        now = __import__("time").time()
+        self.store.merge(self._snap("pve1", now - 100, [{"vmid": 9, "name": "z", "type": "lxc"}]))
+        g = [x for x in self.store.view()["guests"] if x["vmid"] == 9][0]
+        self.assertTrue(g["stale"])
+        self.assertGreater(g["age"], 50)
+
+    def test_gioi_han_message_du_lon_cho_cluster_lon(self):
+        """400 khách cho ra view ~100 KB. Đặt 64 KB như bản đầu sẽ làm hub
+        nhận 1009 message too big và không bao giờ thấy node PVE."""
+        self.assertGreaterEqual(fleet_web.MAX_MESSAGE, 1024 * 1024)
+
+
 class FakeWS:
     """WebSocket giả để test forward mà không cần mạng."""
 

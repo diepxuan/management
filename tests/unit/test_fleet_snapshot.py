@@ -3,6 +3,7 @@
 import os
 import sys
 import tempfile
+import json
 import unittest
 from unittest.mock import patch
 
@@ -198,6 +199,112 @@ class TestLoopback(unittest.TestCase):
     def test_khong_phai_loopback(self):
         for h in ("0.0.0.0", "10.0.0.5", "::"):
             self.assertFalse(fleet_snapshot._is_loopback(h), h)
+
+
+class TestPveCollect(unittest.TestCase):
+    """Node PVE thu thập qua pvesh. Không có pvesh thật nên mock _run."""
+
+    def setUp(self):
+        fleet_snapshot._STATIC.clear()
+        fleet_snapshot._STATIC["role"] = "pve"
+        self.orig = fleet_snapshot._run
+
+    def tearDown(self):
+        fleet_snapshot._run = self.orig
+        fleet_snapshot._STATIC.clear()
+
+    def _mock(self, mapping):
+        def fake(cmd, timeout=3):
+            joined = " ".join(cmd)
+            for key, value in mapping.items():
+                if key in joined:
+                    return value
+            return None
+
+        fleet_snapshot._run = fake
+
+    def test_nodes_parse(self):
+        self._mock({
+            "/nodes": json.dumps([{
+                "node": "pve1", "status": "online", "maxcpu": 24, "cpu": 0.184,
+                "mem": 42949672960, "maxmem": 137438953472, "disk": 400000000000,
+                "maxdisk": 900000000000, "uptime": 864000, "level": "",
+            }])
+        })
+        nodes = fleet_snapshot._pve_nodes()
+        self.assertEqual(len(nodes), 1)
+        self.assertEqual(nodes[0]["name"], "pve1")
+        self.assertEqual(nodes[0]["cpu_pct"], 18.4)
+        self.assertEqual(nodes[0]["cores"], 24)
+
+    def test_guests_parse_va_sap_xep(self):
+        self._mock({
+            "/cluster/resources": json.dumps([
+                {"vmid": 200, "name": "z", "type": "qemu", "node": "pve3", "status": "running",
+                 "maxmem": 1, "mem": 1, "cpu": 0.5},
+                {"vmid": 100, "name": "a", "type": "lxc", "node": "pve1", "status": "running",
+                 "maxmem": 1, "mem": 1, "cpu": 0.1},
+            ])
+        })
+        guests = fleet_snapshot._pve_guests()
+        self.assertEqual([g["vmid"] for g in guests], [100, 200])
+        self.assertEqual(guests[0]["type"], "lxc")
+        self.assertEqual(guests[1]["type"], "qemu")
+        self.assertEqual(guests[0]["cpu_pct"], 10.0)
+
+    def test_guest_khong_vmid_bi_bo(self):
+        self._mock({"/cluster/resources": json.dumps([{"name": "x", "type": "lxc"}])})
+        self.assertEqual(fleet_snapshot._pve_guests(), [])
+
+    def test_pvesh_tra_rac_khong_raise(self):
+        self._mock({"/nodes": "khong phai json"})
+        self.assertEqual(fleet_snapshot._pve_nodes(), [])
+
+    def test_pvesh_khong_co_thi_rong(self):
+        self._mock({})
+        self.assertEqual(fleet_snapshot._pve_nodes(), [])
+        self.assertEqual(fleet_snapshot._pve_guests(), [])
+
+    def test_cluster_status(self):
+        self._mock({"/cluster/status": json.dumps([
+            {"type": "cluster", "name": "diepxuan", "quorate": 1, "nodes": 3},
+            {"type": "node", "name": "pve1"},
+        ])})
+        c = fleet_snapshot._pve_cluster()
+        self.assertEqual(c["name"], "diepxuan")
+        self.assertTrue(c["quorate"])
+        self.assertEqual(c["nodes"], 3)
+
+    def test_khong_quorate(self):
+        self._mock({"/cluster/status": json.dumps([
+            {"type": "cluster", "name": "x", "quorate": 0, "nodes": 2}])})
+        self.assertFalse(fleet_snapshot._pve_cluster()["quorate"])
+
+    def test_host_khong_phai_pve_thi_khong_goi_pvesh(self):
+        fleet_snapshot._STATIC["role"] = "lxc"
+        called = []
+        fleet_snapshot._run = lambda cmd, timeout=3: called.append(cmd) or None
+        self.assertEqual(fleet_snapshot._pve_snapshot(), {})
+        self.assertEqual(called, [])
+
+    def test_cache_khong_goi_lai_pvesh(self):
+        calls = []
+
+        def fake(cmd, timeout=3):
+            calls.append(" ".join(cmd))
+            return json.dumps([])
+
+        fleet_snapshot._run = fake
+        fleet_snapshot._pve_snapshot()
+        first = len(calls)
+        fleet_snapshot._pve_snapshot()
+        self.assertEqual(len(calls), first, "lan goi thu hai phai dung cache")
+
+    def test_gioi_han_so_guest(self):
+        big = [{"vmid": i, "name": "g%d" % i, "type": "lxc", "node": "pve1", "status": "running"}
+               for i in range(1, 500)]
+        self._mock({"/cluster/resources": json.dumps(big)})
+        self.assertEqual(len(fleet_snapshot._pve_guests()), fleet_snapshot._PVE_MAX_GUESTS)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ dashboard chạy bằng root nên mọi thứ ở đây phải là read-only tuy
 Dữ liệu trả về là một dict JSON-serializable, kích thước mục tiêu < 8 KB.
 """
 
+import json
 import os
 import platform
 import socket
@@ -124,6 +125,131 @@ def _has_pvesh():
     from shutil import which
 
     return which("pvesh") is not None
+
+
+# Dữ liệu PVE đổi chậm nhưng `pvesh` khởi tạo một tiến trình Perl mỗi lần
+# gọi (~200-400ms). Gọi ba lệnh mỗi 3 giây sẽ làm chính node PVE chậm đi,
+# nên phần này có cache riêng, mặc định 30 giây.
+_PVE_TTL = 30.0
+
+# Chặn số khách để một cluster lớn không làm phình view gửi qua gossip.
+_PVE_MAX_GUESTS = 400
+
+
+def _pvesh_json(args, timeout=8):
+    """Gọi `pvesh get ... --output-format json`. Chỉ đọc, không bao giờ raise."""
+    out = _run(["pvesh", "get"] + list(args) + ["--output-format", "json"], timeout=timeout)
+    if not out:
+        return None
+    try:
+        return json.loads(out)
+    except (ValueError, TypeError):
+        return None
+
+
+def _int(value, default=0):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _pve_nodes():
+    data = _pvesh_json(["/nodes"])
+    if not isinstance(data, list):
+        return []
+
+    nodes = []
+    for n in data:
+        if not isinstance(n, dict):
+            continue
+        name = n.get("node")
+        if not name:
+            continue
+        nodes.append(
+            {
+                "name": name,
+                "status": n.get("status") or "unknown",
+                "cores": _int(n.get("maxcpu")),
+                "cpu_pct": round(float(n.get("cpu") or 0) * 100, 1),
+                "mem": _int(n.get("mem")),
+                "maxmem": _int(n.get("maxmem")),
+                "disk": _int(n.get("disk")),
+                "maxdisk": _int(n.get("maxdisk")),
+                "uptime": _int(n.get("uptime")),
+                "level": n.get("level") or "",
+            }
+        )
+    return nodes
+
+
+def _pve_guests():
+    """VM và CT của TOÀN cluster, không chỉ node đang chạy agent."""
+    data = _pvesh_json(["/cluster/resources", "--type", "vm"])
+    if not isinstance(data, list):
+        return []
+
+    guests = []
+    for g in data:
+        if not isinstance(g, dict):
+            continue
+        vmid = _int(g.get("vmid"))
+        if not vmid:
+            continue
+        kind = g.get("type") or ""
+        guests.append(
+            {
+                "vmid": vmid,
+                "name": g.get("name") or "",
+                "type": "lxc" if kind == "lxc" else "qemu",
+                "node": g.get("node") or "",
+                "status": g.get("status") or "unknown",
+                "template": bool(g.get("template")),
+                "cores": _int(g.get("maxcpu")),
+                "cpu_pct": round(float(g.get("cpu") or 0) * 100, 1),
+                "mem": _int(g.get("mem")),
+                "maxmem": _int(g.get("maxmem")),
+                "disk": _int(g.get("disk")),
+                "maxdisk": _int(g.get("maxdisk")),
+                "uptime": _int(g.get("uptime")),
+            }
+        )
+
+    guests.sort(key=lambda g: (g.get("node", ""), g["vmid"]))
+    return guests[:_PVE_MAX_GUESTS]
+
+
+def _pve_cluster():
+    data = _pvesh_json(["/cluster/status"])
+    if not isinstance(data, list):
+        return {}
+    for item in data:
+        if isinstance(item, dict) and item.get("type") == "cluster":
+            return {
+                "name": item.get("name") or "",
+                "quorate": bool(_int(item.get("quorate"))),
+                "nodes": _int(item.get("nodes")),
+            }
+    return {}
+
+
+def _pve_snapshot():
+    """Gói dữ liệu PVE, có cache. Chỉ chạy khi host thật sự là node PVE."""
+    if _role() != "pve":
+        return {}
+
+    cached = _STATIC.get("pve")
+    if cached and time.time() - cached[0] < _PVE_TTL:
+        return cached[1]
+
+    data = {
+        "cluster": _pve_cluster(),
+        "nodes": _pve_nodes(),
+        "guests": _pve_guests(),
+        "ts": round(time.time(), 3),
+    }
+    _STATIC["pve"] = (time.time(), data)
+    return data
 
 
 def _role():
@@ -336,6 +462,12 @@ def collect():
         # guests do node PVE điền; các host khác để rỗng.
         "guests": [],
     }
+
+    # Chỉ node PVE mới có dữ liệu này, và chỉ khi có pvesh + /etc/pve.
+    pve = _pve_snapshot()
+    if pve:
+        snap["pve"] = pve
+        snap["guests"] = pve.get("guests") or []
 
     if psutil:
         load = os.getloadavg() if hasattr(os, "getloadavg") else (0, 0, 0)

@@ -28,6 +28,9 @@
          border-radius:6px;padding:6px 11px;cursor:pointer}
   button:hover{background:#27303f}
   table{width:100%;border-collapse:collapse}
+  table[hidden]{display:none}
+  h2{font-size:12px;font-weight:600;color:var(--dim);text-transform:uppercase;
+     letter-spacing:.05em;margin:22px 0 8px}
   th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
   th{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.05em;
      font-weight:600;cursor:pointer;user-select:none}
@@ -81,6 +84,22 @@
 </table>
 <div id="empty" hidden>Chưa nhận được dữ liệu từ node nào.</div>
 
+<h2 id="gtitle" hidden>VM / LXC trên Proxmox</h2>
+<table id="gtable" hidden>
+  <thead><tr>
+    <th>VMID</th>
+    <th>Tên</th>
+    <th>Loại</th>
+    <th>Node</th>
+    <th>Trạng thái</th>
+    <th>CPU</th>
+    <th>RAM</th>
+    <th>Disk</th>
+    <th>Uptime</th>
+  </tr></thead>
+  <tbody id="gbody"></tbody>
+</table>
+
 <footer id="foot"></footer>
 
 <script>
@@ -95,6 +114,7 @@
   var nodes = new Map()      // node_id -> snapshot
   var links = new Map()      // base URL -> {ws, state}
   var peerInfo = { gateway: '', connected: 0, configured: 0 }
+  var pveGuests = []
   var sortKey = 'hostname'
   var sortAsc = true
 
@@ -156,6 +176,7 @@
       var data
       try { data = JSON.parse(ev.data) } catch (e) { return }
       if (!data || !data.nodes) return
+      pveGuests = data.guests || []
       var now = Date.now() / 1000
       data.nodes.forEach(function (n) {
         if (!n || !n.node_id) return
@@ -187,6 +208,7 @@
         if (d && d.nodes) {
           var now = Date.now() / 1000
           d.nodes.forEach(function (n) { if (n.node_id) { n._seen = now; nodes.set(n.node_id, n) } })
+          pveGuests = d.guests || []
         }
         if (d) {
           peerInfo = {
@@ -214,6 +236,54 @@
       case 'age': return n.age || 0
       default: return 0
     }
+  }
+
+  // Server da gop khach cua moi node PVE theo vmid va tinh san age/stale,
+  // nen o day chi con loc va ve.
+  function renderGuests(filter) {
+    var arr = pveGuests.slice()
+
+    if (filter) {
+      arr = arr.filter(function (g) {
+        return ((g.name || '') + ' ' + g.vmid + ' ' + (g.node || '') + ' ' +
+                (g.type || '') + ' ' + (g.status || '')).toLowerCase().indexOf(filter) >= 0
+      })
+    }
+    arr.sort(function (a, b) { return a.vmid - b.vmid })
+
+    var table = document.getElementById('gtable')
+    var title = document.getElementById('gtitle')
+    if (!arr.length) {
+      table.hidden = true
+      title.hidden = true
+      return
+    }
+    table.hidden = false
+    title.hidden = false
+
+    var run = arr.filter(function (g) { return g.status === 'running' }).length
+    title.textContent = 'VM / LXC trên Proxmox (' + arr.length + ', ' + run + ' đang chạy)'
+
+    document.getElementById('gbody').innerHTML = arr.map(function (g) {
+      var cpu = g.cpu_pct || 0
+      var memPct = g.maxmem ? (g.mem / g.maxmem) * 100 : 0
+      var st = g.template ? 'template' : (g.status || '?')
+      var stCls = st === 'running' ? 'on' : (st === 'template' ? 'dim' : 'off')
+      return '<tr class="' + (g.stale ? 'stale' : '') + '">' +
+        '<td>' + g.vmid + '</td>' +
+        '<td>' + esc(g.name) + '</td>' +
+        '<td><span class="role ' + (g.type === 'lxc' ? 'lxc' : 'vm') + '">' + esc(g.type) + '</span></td>' +
+        '<td class="muted">' + esc(g.node) + '</td>' +
+        '<td><span class="dot ' + stCls + '"></span>' + esc(st) + '</td>' +
+        '<td>' + cpu.toFixed(0) + '%</td>' +
+        '<td>' + (g.maxmem
+          ? '<span class="bar2"><i class="' + barClass(memPct) + '" style="width:' + Math.min(memPct, 100) + '%"></i></span>' +
+            fmtSize(g.mem) + '/' + fmtSize(g.maxmem)
+          : '-') + '</td>' +
+        '<td>' + (g.maxdisk ? fmtSize(g.disk) + '/' + fmtSize(g.maxdisk) : '-') + '</td>' +
+        '<td>' + (g.uptime ? fmtUptime(g.uptime) : '-') + '</td>' +
+      '</tr>'
+    }).join('')
   }
 
   function render() {
@@ -280,6 +350,8 @@
     var cls = on === 0 ? 'off' : on === total ? 'on' : 'part'
     document.getElementById('conn').innerHTML =
       '<span class="dot ' + cls + '"></span>' + on + '/' + total + ' kết nối'
+
+    renderGuests(filter)
 
     document.getElementById('foot').textContent =
       'gateway: ' + (peerInfo.gateway || '?') +
