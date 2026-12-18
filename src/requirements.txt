@@ -1,3 +1,13 @@
+distro
+requests
+rich
+argcomplete
+psutil
+netifaces
+ipaddress
+
+urllib3<2; sys_platform == "darwin"
+requests<2.28; sys_platform == "darwin"
 # websockets>=12 requires Python >=3.8. Debian 10 (buster) ships Python 3.7
 # and Ubuntu 18.04 (bionic) ships 3.6, so pip there has no matching build:
 #   ERROR: Could not find a version that satisfies the requirement
