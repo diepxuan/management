@@ -407,7 +407,24 @@ elif [ "$PYTHON_MAJOR" -eq 3 ] && [ "$PYTHON_MINOR" -le 6 ]; then
         # list[...] -> List[...]
         text=$(echo "$text" | sed -E 's/list\[(.*)\]/List[\1]/g')
         # dict[...] -> Dict[...]
-        text=$(echo "$text" | sed -E 's/dict\[(.*),(.*)\]/Dict[\1, \2]/g')
+        text=$(echo "$text" | sed -E 's/dict\[(.*), ?(.*)\]/Dict[\1, \2]/g')
+        # tuple[...] -> Tuple[...]
+        #
+        # THIẾU DÒNG NÀY trước đây, nên `list[tuple[str, str]]` chỉ được đổi
+        # thành `List[tuple[str, str]]` và bionic (Python 3.6) chết khi chạy
+        # binary PyInstaller sinh commands:
+        #   File "utils/system_info.py", line 25, in <module>
+        #     def get_nics() -> List[tuple[str, str]]:
+        #   TypeError: 'type' object is not subscriptable
+        #   debian/rules:47: recipe for target 'override_dh_install' failed
+        #   dpkg-buildpackage: error: debian/rules binary subprocess returned
+        #     exit status 2
+        # (run 50326408174, management on ubuntu-18.04).
+        #
+        # set[...] cũng là builtin generic (PEP 585), xử lý luôn cho đủ.
+        text=$(echo "$text" | sed -E 's/tuple\[(.*), ?(.*)\]/Tuple[\1, \2]/g')
+        text=$(echo "$text" | sed -E 's/tuple\[(.*)\]/Tuple[\1]/g')
+        text=$(echo "$text" | sed -E 's/set\[(.*)\]/Set[\1]/g')
         # collections.abc.Iterator -> typing.Iterator
         text=$(echo "$text" | sed -E 's|from collections.abc import Iterator|from typing import Iterator|g')
 
@@ -415,10 +432,10 @@ elif [ "$PYTHON_MAJOR" -eq 3 ] && [ "$PYTHON_MINOR" -le 6 ]; then
         if [ "$text" != "$orig_text" ]; then
             # Thêm import nếu file changed
             if ! grep -q "from typing import" <<< "$text"; then
-                text="from typing import List, Dict, Union, Iterator"$'\n'"$text"
+                text="from typing import List, Dict, Set, Tuple, Union, Iterator"$'\n'"$text"
             else
                 # Thêm thiếu List, Dict, Union, Iterator vào dòng import hiện tại
-                text=$(echo "$text" | sed -E 's/from typing import (.*)/from typing import \1, List, Dict, Union/')
+                text=$(echo "$text" | sed -E 's/from typing import (.*)/from typing import \1, List, Dict, Set, Tuple, Union/')
             fi
             echo "$text" > "$f"
         fi
