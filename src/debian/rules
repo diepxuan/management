@@ -60,6 +60,19 @@ override_dh_install:
 	dh_install
 
 # Target này dọn dẹp các file tạm được tạo ra trong quá trình build
+# Bỏ dh_dwz: binary của PyInstaller không phải ELF bình thường (bên trong là
+# archive nén), và dwz 0.12 của buster chết:
+#   dwz -q -- debian/ductn/usr/bin/ductn
+#   dh_dwz: dwz -q -- debian/ductn/usr/bin/ductn returned exit code 1
+#   make: *** [debian/rules:25: binary] Error 1
+#   dpkg-buildpackage: error: debian/rules binary subprocess returned exit status 2
+# (run 50315444159, management on debian-10). Trên buster/bionic dwz cũ;
+# debhelper bản mới hơn còn báo "dh_dwz: warning: No DWARF information found"
+# trước khi lỗi. Không có .debug hợp lệ để dwz xử lý nên bỏ hẳn bước này —
+# không ảnh hưởng gì vì binary PyInstaller không có DWARF để tách.
+override_dh_dwz:
+	@true
+
 override_dh_auto_clean:
 	# Xóa các thư mục của PyInstaller và venv
 	rm -rf build/ dist/ venv/ *.spec
