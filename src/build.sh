@@ -126,14 +126,20 @@ APT_CONF="/etc/apt/apt.conf.d/99archive"
 
 # Kiểm tra xem là Debian Buster
 # if grep -q "buster" /etc/os-release; then
-if [[ "$CODENAME" == "buster" ]]; then
-    # echo "🛠 Debian Buster detected"
-
-    # Backup sources.list
-    # if [ ! -f "$BACKUP" ]; then
-    #     $SUDO cp /etc/apt/sources.list "$BACKUP"
-    #     # echo "✅ Backup created: $BACKUP"
-    # fi
+# Debian đã EOL: buster và bullseye. TRƯỚC ĐÂY chỉ có buster, nên bullseye
+# vẫn trỏ deb.debian.org và chết ở bước cài dependency:
+#   E: Failed to fetch http://deb.debian.org/debian-security/pool/updates/
+#      main/g/gnupg2/gnupg_2.2.27-2+deb11u3_all.deb  404  Not Found
+#   E: Unable to fetch some archives, maybe run apt-get update or try with
+#      --fix-missing?
+# (run 50279586477, job management on debian-11). deb.debian.org vẫn trả 200
+# cho dists/bullseye/Release nên probe Release không phát hiện - đo 2026-12-14.
+# Vì vậy hai codename EOL này chuyển thẳng sang archive.
+#
+# Tên suite security khác nhau: buster dùng buster/updates, bullseye dùng
+# bullseye-security (đo 2026-12-18; hai tên còn lại đều 404). Giữ nhầm tên thì
+# dòng security 404 và apt lại gãy.
+if [[ "$CODENAME" == "buster" || "$CODENAME" == "bullseye" ]]; then
     TIMESTAMP=$(date +%Y%m%d-%H%M%S)
     mkdir -p /etc/apt/backup
     cp -a /etc/apt/sources.list /etc/apt/backup/sources.list.$TIMESTAMP 2>/dev/null || true
@@ -144,7 +150,6 @@ if [[ "$CODENAME" == "buster" ]]; then
         -e 's|http://deb.debian.org/debian|http://archive.debian.org/debian|g' \
         -e 's|http://deb.debian.org/debian-security|http://archive.debian.org/debian-security|g' \
         /etc/apt/sources.list
-    # echo "✅ sources.list updated to archive.debian.org"
 
     # KHÔNG xoá dòng `buster/updates`: đó là suite SECURITY của buster trên
     # archive (buster-security không tồn tại, HTTP 404 — khác bullseye dùng
@@ -158,12 +163,17 @@ if [[ "$CODENAME" == "buster" ]]; then
     $SUDO sed -i '/buster-updates/d' /etc/apt/sources.list
 
 
-    # Disable Check-Valid-Until
-    echo 'Acquire::Check-Valid-Until "0";' | $SUDO tee "$APT_CONF" >/dev/null
-    # echo "✅ Created $APT_CONF"
-
-    # Update package lists
-    # $SUDO apt-get update
+    # Index của archive.debian.org được ký bằng key cũ của Debian; container
+    # debian:10/11 không có key đó, nên apt báo NO_PUBKEY rồi install
+    # chết với thông báo khó hiểu (build-essential : Depends: libc6-dev
+    # but it is not going to be installed). Cần CẢ BA option; thiếu
+    # AllowInsecureRepositories thì apt-get update báo "is not signed" và
+    # danh sách package rỗng.
+    printf '%s\n' \
+        'Acquire::Check-Valid-Until "0";' \
+        'Acquire::AllowInsecureRepositories "true";' \
+        'APT::Get::AllowUnauthenticated "true";' |
+        $SUDO tee "$APT_CONF" >/dev/null
 fi
 
 # --- Adjust for Ubuntu 24.10 ---
