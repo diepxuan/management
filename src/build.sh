@@ -369,9 +369,22 @@ end_group
 # sed -i -e "0,/<$email>  .*/ s/<$email>  .*/<$email>  $BUILDPACKAGE_EPOCH/g" $changelog
 
 start_group Python detect annotations
-# Thêm `from __future__ import annotations` vào đầu file .py nếu Python <= 3.9
+# Python <=3.6 khác hẳn 3.7+ về annotation. KHÔNG chỉ đổi cú pháp — phải bỏ
+# luôn `from __future__ import annotations`, vì PEP 563 chỉ tồn tại từ 3.7:
+#   Syntax error in  utils/time.py
+#   ('future feature annotations is not defined',)
+#   Syntax error in  utils/libsysinfo/virt.py
+#   ('from __future__ imports must occur at the beginning of the file', ...)
+#   ImportError: cannot import name 'time'
+#   (run 50330876798, management on ubuntu-18.04; buster 3.7 pass vì PEP 563
+#    có ở đó).
+#
+# Và các thay thế ghi kiểu bằng `sed` rất dễ làm hỏng nội dung: biểu thức
+# `([A-Za-z0-9_]+)\s*\|\s*([A-Za-z0-9_]+)` đổi cả chuỗi use-case trong
+# docstring, ví dụ "status|enable|disable" -> "Union[status, enable]|disable".
+# Vì vậy dùng python3 (có chắc chắn, build cần nó) để viết lại, chỉ chạm vào
+# annotation thật.
 
-# Kiểm tra phiên bản Python
 PYTHON_VERSION=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
 PYTHON_MAJOR=$(echo "$PYTHON_VERSION" | cut -d. -f1)
 PYTHON_MINOR=$(echo "$PYTHON_VERSION" | cut -d. -f2)
@@ -398,52 +411,76 @@ if [ "$PYTHON_MAJOR" -eq 3 ] && [ "$PYTHON_MINOR" -ge 7 ] && [ "$PYTHON_MINOR" -
     done
 elif [ "$PYTHON_MAJOR" -eq 3 ] && [ "$PYTHON_MINOR" -le 6 ]; then
     echo "⚠️ Python <= 3.6, cần sửa type hints và không dùng | trong type hint"
-    find "$source_dir" -type f -name "*.py" | while read f; do
-        # text=$(cat "$f")
-        text=$(<"$f")
-        orig_text="$text"
-        # a | b -> Union[a, b]
-        text=$(echo "$text" | sed -E 's/([a-zA-Z0-9_]+)\s*\|\s*([a-zA-Z0-9_]+)/Union[\1, \2]/g')
-        # list[...] -> List[...]
-        text=$(echo "$text" | sed -E 's/list\[(.*)\]/List[\1]/g')
-        # dict[...] -> Dict[...]
-        text=$(echo "$text" | sed -E 's/dict\[(.*), ?(.*)\]/Dict[\1, \2]/g')
-        # tuple[...] -> Tuple[...]
-        #
-        # THIẾU DÒNG NÀY trước đây, nên `list[tuple[str, str]]` chỉ được đổi
-        # thành `List[tuple[str, str]]` và bionic (Python 3.6) chết khi chạy
-        # binary PyInstaller sinh commands:
-        #   File "utils/system_info.py", line 25, in <module>
-        #     def get_nics() -> List[tuple[str, str]]:
-        #   TypeError: 'type' object is not subscriptable
-        #   debian/rules:47: recipe for target 'override_dh_install' failed
-        #   dpkg-buildpackage: error: debian/rules binary subprocess returned
-        #     exit status 2
-        # (run 50326408174, management on ubuntu-18.04).
-        #
-        # set[...] cũng là builtin generic (PEP 585), xử lý luôn cho đủ.
-        text=$(echo "$text" | sed -E 's/tuple\[(.*), ?(.*)\]/Tuple[\1, \2]/g')
-        text=$(echo "$text" | sed -E 's/tuple\[(.*)\]/Tuple[\1]/g')
-        text=$(echo "$text" | sed -E 's/set\[(.*)\]/Set[\1]/g')
-        # collections.abc.Iterator -> typing.Iterator
-        text=$(echo "$text" | sed -E 's|from collections.abc import Iterator|from typing import Iterator|g')
+    python3 - "$source_dir" <<'PYEOF'
+import pathlib
+import re
+import sys
 
-        # 5. Nếu file thay đổi, thêm import typing nếu cần
-        if [ "$text" != "$orig_text" ]; then
-            # Thêm import nếu file changed
-            if ! grep -q "from typing import" <<< "$text"; then
-                text="from typing import List, Dict, Set, Tuple, Union, Iterator"$'\n'"$text"
-            else
-                # Thêm thiếu List, Dict, Union, Iterator vào dòng import hiện tại
-                text=$(echo "$text" | sed -E 's/from typing import (.*)/from typing import \1, List, Dict, Set, Tuple, Union/')
-            fi
-            echo "$text" > "$f"
-        fi
-    done
+TYPES = r"(?:str|int|float|bool|bytes|bytearray|None|object|type|list|dict|tuple|set|frozenset|Path|Iterable|Iterator|Sequence|Callable|Any|Union|List|Dict|Tuple|Set|Optional)"
+UNION = re.compile(TYPES + r"(?:\s*\|\s*" + TYPES + r")+")
+GENERIC = [
+    (re.compile(r"\blist\["), "List["),
+    (re.compile(r"\bdict\["), "Dict["),
+    (re.compile(r"\btuple\["), "Tuple["),
+    (re.compile(r"\bset\["), "Set["),
+    (re.compile(r"\bfrozenset\["), "FrozenSet["),
+]
+FUTURE = re.compile(r"^from __future__ import annotations\s*$", re.M)
+TYPING_IMPORT = re.compile(r"^from typing import .*$", re.M)
+
+
+def fix_union(m):
+    parts = [p.strip() for p in m.group(0).split("|")]
+    return "Union[" + ", ".join(parts) + "]"
+
+
+def rewrite(src):
+    # PEP 563 không có ở 3.6 — phải bỏ, không chỉ bỏ qua.
+    src = FUTURE.sub("", src)
+    src = UNION.sub(fix_union, src)
+    for pat, rep in GENERIC:
+        src = pat.sub(rep, src)
+    src = src.replace("from collections.abc import Iterator", "from typing import Iterator")
+    need = [n for n in ("List", "Dict", "Tuple", "Set", "FrozenSet", "Union")
+            if re.search(r"\b" + n + r"\[", src)]
+    if need:
+        imp = "from typing import " + ", ".join(need)
+        m = TYPING_IMPORT.search(src)
+        if m:
+            existing = re.sub(r"^from typing import\s*", "", m.group(0))
+            names = [n.strip() for n in existing.split(",") if n.strip()]
+            for n in need:
+                if n not in names:
+                    names.append(n)
+            src = src[:m.start()] + "from typing import " + ", ".join(names) + src[m.end():]
+        else:
+            # Chèn SAU shebang/dòng trống đầu file, để không đẩy
+            # `from __future__` khỏi vị trí đầu nếu còn.
+            lines = src.splitlines(keepends=True)
+            idx = 1 if lines and lines[0].startswith("#!") else 0
+            while idx < len(lines) and not lines[idx].strip():
+                idx += 1
+            lines.insert(idx, imp + "\n")
+            src = "".join(lines)
+    return src
+
+
+root = pathlib.Path(sys.argv[1])
+changed = 0
+for f in root.rglob("*.py"):
+    try:
+        original = f.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        continue
+    new = rewrite(original)
+    if new != original:
+        f.write_text(new, encoding="utf-8")
+        changed += 1
+print("rewrote %d files for Python <=3.6" % changed)
+PYEOF
 
     echo "✅ Type hints fixed"
 fi
-
 end_group
 
 start_group Update Package Configuration in Changelog
