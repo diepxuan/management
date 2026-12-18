@@ -412,12 +412,19 @@ if [ "$PYTHON_MAJOR" -eq 3 ] && [ "$PYTHON_MINOR" -ge 7 ] && [ "$PYTHON_MINOR" -
 elif [ "$PYTHON_MAJOR" -eq 3 ] && [ "$PYTHON_MINOR" -le 6 ]; then
     echo "⚠️ Python <= 3.6, cần sửa type hints và không dùng | trong type hint"
     python3 - "$source_dir" <<'PYEOF'
+import io
 import pathlib
 import re
 import sys
+import tokenize
 
-TYPES = r"(?:str|int|float|bool|bytes|bytearray|None|object|type|list|dict|tuple|set|frozenset|Path|Iterable|Iterator|Sequence|Callable|Any|Union|List|Dict|Tuple|Set|Optional)"
-UNION = re.compile(TYPES + r"(?:\s*\|\s*" + TYPES + r")+")
+# Vì sao dùng tokenize chứ không sed: sed trên toàn văn bản đã chứng minh phá
+# chuỗi use-case trong docstring:
+#   "status|enable|disable" -> "Union[status, enable]|disable"
+# Ở đây ta chia TỪNG DÒNG thành đoạn "sửa được" và đoạn STRING/COMMENT, chỉ
+# áp regex lên đoạn sửa được, nên chuỗi không bao giờ bị chạm.
+TYPE_ATOM = r"(?:[A-Za-z_][A-Za-z0-9_.]*)(?:\[[^\[\]]*\])?"
+UNION = re.compile(TYPE_ATOM + r"(?:\s*\|\s*" + TYPE_ATOM + r")+")
 GENERIC = [
     (re.compile(r"\blist\["), "List["),
     (re.compile(r"\bdict\["), "Dict["),
@@ -425,7 +432,7 @@ GENERIC = [
     (re.compile(r"\bset\["), "Set["),
     (re.compile(r"\bfrozenset\["), "FrozenSet["),
 ]
-FUTURE = re.compile(r"^from __future__ import annotations\s*$", re.M)
+FUTURE = re.compile(r"^from __future__ import annotations[ \t]*\n", re.M)
 TYPING_IMPORT = re.compile(r"^from typing import .*$", re.M)
 
 
@@ -435,12 +442,58 @@ def fix_union(m):
 
 
 def rewrite(src):
-    # PEP 563 không có ở 3.6 — phải bỏ, không chỉ bỏ qua.
+    # PEP 563 (from __future__ import annotations) CHỈ tồn tại từ Python 3.7.
+    # Giữ nó ở 3.6 là SyntaxError:
+    #   ('future feature annotations is not defined',)
     src = FUTURE.sub("", src)
-    src = UNION.sub(fix_union, src)
-    for pat, rep in GENERIC:
-        src = pat.sub(rep, src)
-    src = src.replace("from collections.abc import Iterator", "from typing import Iterator")
+    try:
+        toks = list(tokenize.generate_tokens(io.StringIO(src).readline))
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return src
+
+    lines = src.splitlines(keepends=True)
+    excluded = [[] for _ in range(len(lines) + 1)]
+    for t in toks:
+        if t.type not in (tokenize.STRING, tokenize.COMMENT):
+            continue
+        (sl, sc), (el, ec) = t.start, t.end
+        if sl == el:
+            excluded[sl].append((sc, ec))
+        else:
+            excluded[sl].append((sc, len(lines[sl - 1])))
+            for ln in range(sl + 1, el):
+                excluded[ln].append((0, len(lines[ln - 1])))
+            excluded[el].append((0, ec))
+
+    out = []
+    for i, line in enumerate(lines, 1):
+        spans = sorted(excluded[i])
+        segs = []
+        pos = 0
+        for st, en in spans:
+            if st > pos:
+                segs.append((True, line[pos:st]))
+            segs.append((False, line[st:en]))
+            pos = max(pos, en)
+        if pos < len(line):
+            segs.append((True, line[pos:]))
+        buf = []
+        changed = False
+        for editable, text in segs:
+            if not editable:
+                buf.append(text)
+                continue
+            new_text = UNION.sub(fix_union, text)
+            for pat, rep in GENERIC:
+                new_text = pat.sub(rep, new_text)
+            new_text = new_text.replace(
+                "from collections.abc import Iterator", "from typing import Iterator")
+            if new_text != text:
+                changed = True
+            buf.append(new_text)
+        out.append("".join(buf) if changed else line)
+    src = "".join(out)
+
     need = [n for n in ("List", "Dict", "Tuple", "Set", "FrozenSet", "Union")
             if re.search(r"\b" + n + r"\[", src)]
     if need:
@@ -448,20 +501,21 @@ def rewrite(src):
         m = TYPING_IMPORT.search(src)
         if m:
             existing = re.sub(r"^from typing import\s*", "", m.group(0))
-            names = [n.strip() for n in existing.split(",") if n.strip()]
+            names = [x.strip() for x in existing.split(",") if x.strip()]
             for n in need:
                 if n not in names:
                     names.append(n)
             src = src[:m.start()] + "from typing import " + ", ".join(names) + src[m.end():]
         else:
-            # Chèn SAU shebang/dòng trống đầu file, để không đẩy
-            # `from __future__` khỏi vị trí đầu nếu còn.
-            lines = src.splitlines(keepends=True)
-            idx = 1 if lines and lines[0].startswith("#!") else 0
-            while idx < len(lines) and not lines[idx].strip():
+            # Chèn SAU shebang để không đẩy `from __future__` khỏi vị trí đầu
+            # (lỗi 'from __future__ imports must occur at the beginning of the
+            # file' đã gặp ở utils/libsysinfo/virt.py).
+            ls = src.splitlines(keepends=True)
+            idx = 1 if ls and ls[0].startswith("#!") else 0
+            while idx < len(ls) and not ls[idx].strip():
                 idx += 1
-            lines.insert(idx, imp + "\n")
-            src = "".join(lines)
+            ls.insert(idx, imp + "\n")
+            src = "".join(ls)
     return src
 
 
