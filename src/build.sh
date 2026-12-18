@@ -140,8 +140,15 @@ if [[ "$CODENAME" == "buster" ]]; then
         /etc/apt/sources.list
     # echo "✅ sources.list updated to archive.debian.org"
 
-    # Remove buster-updates
-    $SUDO sed -i '/buster\/updates/d' /etc/apt/sources.list
+    # KHÔNG xoá dòng `buster/updates`: đó là suite SECURITY của buster trên
+    # archive (buster-security không tồn tại, HTTP 404 — khác bullseye dùng
+    # `bullseye-security`). Xoá nó thì apt chỉ còn `buster main` (libc6-dev
+    # 2.28-10+deb10u1) trong khi image cài sẵn libc6 2.28-10+deb10u3, nên
+    # `apt-get install build-essential` báo:
+    #   build-essential : Depends: libc6-dev but it is not going to be installed
+    #   E: Unable to correct problems, you have held broken packages.
+    # Đã tái lập bằng podman debian:10: giữ dòng `buster/updates` thì cài
+    # được, xoá thì đúng lỗi trên. buster-updates (không có security) vẫn bỏ.
     $SUDO sed -i '/buster-updates/d' /etc/apt/sources.list
 
 
@@ -518,6 +525,32 @@ for package_source in "$pwd_dir/packages/ductn-ll"; do
     start_group "Building independent package $(basename "$package_source")"
     (
         cd "$package_source"
+
+        # Ghim version theo codename giống ductn/lar/m2.
+        #
+        # Không ghim thì ductn-ll build ra 1:1.0.0+ppa~1 cố định mọi lần.
+        # reprepro khoá theo (package, version, codename) nên lần sau bỏ qua,
+        # và tệ hơn: các codename đã có bản khác (5.7.0+ubuntu~22.04 ở jammy,
+        # 5.7.0+ubuntu~24.04 ở noble, 5.7.0+ubuntu~25.04 ở plucky) thì artifact
+        # cũ trùng tên file pool với nội dung khác, includedeb fail:
+        #   size expected: 1456, got: 1300
+        # (đã gặp ở run 49981945775, job publish management).
+        # GIỮ nguyên version trong changelog rồi NỐI thêm, không cắt phần
+        # "+ppa~1". Cắt đi thì thành 1:1.0.0+debian~12, mà dpkg xếp
+        #   1:1.0.0+debian~12  <  1:1.0.0+ppa~1   ("debian" < "ppa")
+        # nên các codename đang có 1:1.0.0+ppa~1 (bullseye, bookworm, trixie,
+        # focal) sẽ KHÔNG nâng cấp — publish xong mà apt vẫn giữ bản cũ.
+        # Nối thêm vào bản hiện tại thì cao hơn cả 1:1.0.0+ppa~1 lẫn
+        # 5.7.0+ubuntu~.. (nhờ epoch 1), đã kiểm bằng dpkg --compare-versions.
+        base_version=$(head -n 1 debian/changelog | awk '{print $2}' | tr -d '()')
+        ll_version="${base_version}+${DISTRIB}~${RELEASE}"
+        echo "ductn-ll version: $ll_version"
+        dch --package ductn-ll \
+            --newversion "$ll_version" \
+            --distribution "$CODENAME" \
+            --force-bad-version \
+            "Rebuild for $CODENAME"
+
         dpkg-parsechangelog
         dpkg-buildpackage --force-sign || dpkg-buildpackage --force-sign -d
         dpkg-buildpackage --force-sign -S || dpkg-buildpackage --force-sign -S -d
