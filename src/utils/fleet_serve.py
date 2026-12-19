@@ -8,9 +8,12 @@
 
 import json
 import logging
+import os
+import time
 from urllib.parse import quote
 
 from .registry import register_command
+from . import fleet_auth
 from . import fleet_snapshot
 
 
@@ -95,3 +98,104 @@ def d_fleet_url(args=None):
     """
     url = build_url(fleet_snapshot.read_config(), with_token="--no-token" not in (args or []))
     print(url)
+
+
+def otpauth_uri(cfg):
+    """URI otpauth cho Google Authenticator, hoặc "" nếu chưa có totp_secret."""
+    secret = (cfg.get("totp_secret") or "").strip()
+    if not secret:
+        return ""
+    return fleet_auth.otpauth_uri(secret, issuer=fleet_auth.ISSUER, account="fleet")
+
+
+def render_qr(uri):
+    """Vẽ QR ra terminal bằng segno. Không có segno thì trả "" .
+
+    Gọi ở đây và catch mọi lỗi vì QR chỉ là tiện ích — lệnh vẫn phải in
+    được URI otpauth để thêm tay vào Google Authenticator.
+    """
+    try:
+        import io
+
+        import segno
+    except ImportError:
+        return ""
+    try:
+        buf = io.StringIO()
+        segno.make(uri).terminal(out=buf, compact=True, border=2)
+        return buf.getvalue()
+    except Exception:
+        return ""
+
+
+@register_command
+def d_fleet_qr(args=None):
+    """In mã QR otpauth để thêm fleet vào Google Authenticator.
+
+    Usage: ductn fleet:qr [--no-qr]
+
+    Cần ``totp_secret`` trong /etc/ductnd/fleet.conf (sinh bằng
+    ``ductn fleet:totp:init``). In URI otpauth và QR ra terminal; quét mã
+    bằng Google Authenticator để sinh mã 6 số cho trang đăng nhập dashboard.
+    """
+    cfg = fleet_snapshot.read_config()
+    uri = otpauth_uri(cfg)
+    if not uri:
+        logging.error(
+            "Chưa có totp_secret trong /etc/ductnd/fleet.conf. "
+            "Chạy: ductn fleet:totp:init"
+        )
+        return
+    print(uri)
+    if "--no-qr" in (args or []):
+        return
+    art = render_qr(uri)
+    if art:
+        print(art)
+    else:
+        logging.warning("Không vẽ được QR (thiếu segno); thêm URI trên bằng tay.")
+
+
+@register_command
+def d_fleet_totp_init(args=None):
+    """Sinh totp_secret cho fleet dashboard và in hướng dẫn.
+
+    Usage: ductn fleet:totp:init [--force]
+
+    Ghi ``totp_secret`` vào /etc/ductnd/fleet.conf (giữ nguyên các khoá khác).
+    Không ghi đè nếu đã có, trừ khi truyền ``--force``. In luôn QR để thêm
+    vào Google Authenticator.
+    """
+    import configparser
+
+    path = os.environ.get("DUCTN_FLEET_CONF") or fleet_snapshot.FLEET_CONF_PATH
+    cp = configparser.ConfigParser()
+    cp.read(path)
+    if not cp.has_section("fleet"):
+        cp.add_section("fleet")
+    existing = (cp["fleet"].get("totp_secret") or "").strip()
+    if existing and "--force" not in (args or []):
+        logging.info("totp_secret đã có trong %s (dùng --force để đổi)", path)
+        print(otpauth_uri({"totp_secret": existing}))
+        return
+
+    secret = fleet_auth.generate_secret()
+    cp["fleet"]["totp_secret"] = secret
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            cp.write(f)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    except OSError as e:
+        logging.error("Không ghi được %s: %s", path, e)
+        return
+
+    uri = fleet_auth.otpauth_uri(secret, issuer=fleet_auth.ISSUER, account="fleet")
+    print("Đã ghi totp_secret vào %s" % path)
+    print(uri)
+    art = render_qr(uri)
+    if art:
+        print(art)

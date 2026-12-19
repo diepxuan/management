@@ -123,6 +123,8 @@ from . import helpers
 from . import style
 from . import completion_paths
 from . import fleet
+from . import fleet_auth
+from . import fleet_discovery
 from . import fleet_serve  # fleet:serve, fleet:snapshot
 from . import mssql
 from . import wireguard_macos

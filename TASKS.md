@@ -128,6 +128,34 @@ tính năng chưa port → salvage sang Python rồi xoá. Xem
 
 ---
 
+## Version 5.8.11 Working Baseline
+
+**Version:** `5.8.11+ppa~1`
+**Branch:** `feat/fleet-otp-discovery`
+**Scope:** OTP 6 số cho browser dashboard, `fleet:qr` + `fleet:totp:init`, discovery LAN tự động, gateway seed tự động.
+**Workflow reference:** `docs/VERSION-WORKFLOW.md`
+
+### ✅ Task 5.8.11-001: Fleet OTP login + QR + discovery LAN
+
+| Layer | Thay đổi | Trạng thái |
+|---|---|---|
+| Auth | TOTP RFC 6238, cookie `fleet_session` stateless, `totp_secret` dùng chung | ✅ |
+| CLI | `ductn fleet:qr`, `ductn fleet:totp:init` | ✅ |
+| Discovery | UDP beacon broadcast + multicast 8790, tự dial peer mới | ✅ |
+| Gateway | `public_url` tự thành seed `wss://.../agent`; `gateway_url` ghi đè | ✅ |
+| Auto-auth | `/agent` nhận token suy từ `totp_secret` bên cạnh `agent_token` | ✅ |
+| Docs | `docs/UPDATE-2026-12-19-fleet-otp-discovery.md`, FLEET-DASHBOARD.md, README, CHANGELOG | ✅ |
+
+- **Status:** ✅ COMPLETED
+- **Branch:** `feat/fleet-otp-discovery` (tách khỏi main, PR riêng).
+- **Validation:** `PYTHONPATH=src python3 -m unittest tests.unit.test_fleet_auth tests.unit.test_fleet_discovery tests.unit.test_fleet_web` → 109 test; cần CI `Build` + PPA + thử browser.
+- **Scope rule:** token URL vẫn vào thẳng; OTP chỉ yêu cầu khi không token/session.
+- **Security rule:** cookie browser không được mở `/agent`; `/agent` chỉ nhận `agent_token` hoặc token suy từ `totp_secret`.
+- **Bind rule:** discovery bật + có token → bind `0.0.0.0`; thiếu token → giữ loopback và từ chối bind ngoài.
+- **Docs:** `docs/UPDATE-2026-12-19-fleet-otp-discovery.md`.
+
+---
+
 ## Version 5.7.2 Working Baseline
 
 **Version:** `5.7.2+ppa~1`

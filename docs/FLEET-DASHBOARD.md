@@ -51,6 +51,15 @@ Biến môi trường dùng cho test và cho nhiều instance trên một máy:
 | `public_url` | Địa chỉ công khai, dùng cho `fleet:url` (ví dụ `https://fleet.diepxuan.io.vn`) |
 | `DUCTN_NODE_ID` | Ghi đè node id (cần khi clone VM trùng machine-id) |
 
+Các khoá mới cho OTP và discovery:
+
+| Khoá | Ý nghĩa |
+|---|---|
+| `totp_secret` | Secret base32 dùng chung cho Google Authenticator; cũng dùng ký cookie session và suy token gossip |
+| `discovery` | Bật beacon LAN (mặc định `true`) |
+| `discovery_port` | Cổng UDP nhận/phát beacon (mặc định `8790`) |
+| `gateway_url` | Ghi đè seed gateway; mặc định suy từ `public_url` |
+
 ## Mở dashboard
 
 Trang cần token, nên mở bằng tay rất dễ sai. Lệnh này in ra URL đầy đủ:
@@ -66,8 +75,26 @@ dựng từ `listen` + `port` (`0.0.0.0` được đổi thành `127.0.0.1` vì 
 địa chỉ bind, không phải địa chỉ gõ vào trình duyệt). Lệnh chỉ in đúng một
 dòng URL ra stdout nên dùng được trong pipe.
 
-Lưu ý: mở **trần** địa chỉ mà không có `?token=` sẽ trả `401` dạng JSON —
-đúng về bảo mật, nhưng trông như lỗi. Dùng `fleet:url` để tránh.
+Lưu ý: mở **trần** địa chỉ mà không có token sẽ hiện form đăng nhập OTP (xem
+bên dưới). `?token=...` vẫn vào thẳng.
+
+### Đăng nhập OTP 6 số
+
+Mở dashboard không kèm token: hiện form nhập mã 6 số (Google Authenticator).
+Mã đúng đặt cookie `fleet_session`, ký HMAC stateless từ `totp_secret` — mọi
+replica dùng cùng `totp_secret` đều kiểm được cookie, nên failover qua nhiều
+host không cần session store.
+
+```bash
+sudo ductn fleet:totp:init   # sinh totp_secret (giữ nguyên khoá khác)
+ductn fleet:qr               # URI otpauth + QR ra terminal
+```
+
+Quét QR bằng Google Authenticator (hoặc thêm URI bằng tay) để có mã 6 số.
+
+Trong `/etc/ductnd/fleet.conf` của **mọi** máy phải cùng `totp_secret` thì
+login mới failover được; `/agent` cũng chấp nhận token suy từ secret này nên
+các máy chỉ cần cùng secret là tự gossip được, không phải chép `agent_token`.
 
 ## API
 
@@ -82,6 +109,8 @@ Một cổng duy nhất phục vụ cả HTTP và WebSocket.
 | `GET /favicon.ico` | 204 |
 
 Token (nếu đặt) nhận qua `?token=...` hoặc header `Authorization: Bearer ...`.
+Browser không token dùng cookie `fleet_session` lấy từ `/login?code=...`.
+`/agent` nhận `agent_token` (hoặc token suy từ `totp_secret`).
 
 ## Gossip — nhiều mạng, có VPS cloud
 
@@ -107,8 +136,14 @@ cần port forwarding, không cần VPN.
 ```
 
 Hai mạng khác nhau, không thấy nhau trực tiếp, nhưng cùng gọi VPS → thấy
-nhau đủ. VPS đóng vai trò relay. Trong mỗi LAN vẫn nên khai thêm 1–2 peer
-nội bộ để mất VPS thì LAN vẫn tự chạy.
+nhau đủ. VPS đóng vai trò relay.
+
+Discovery LAN có thể bỏ khai báo `peers` tay: agent phát beacon UDP broadcast
++ multicast (mặc định cổng 8790) và tự mở kết nối tới peer mới. Agent có
+`public_url` mà không phải `gateway` cũng tự gọi
+`wss://<public_url>/agent`; gateway host không tự gọi vào tunnel của mình.
+Khi bật discovery (mặc định) và đã có token, dashboard bind `0.0.0.0` thay vì
+loopback để máy khác LAN gọi vào được — vẫn bắt buộc có token/session.
 
 Gợi ý khai báo:
 

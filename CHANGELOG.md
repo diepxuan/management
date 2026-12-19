@@ -1,5 +1,34 @@
 # Changelog
 
+## 5.8.11 - 2026-12-19
+
+### Added
+
+- **Đăng nhập dashboard bằng OTP 6 số.** Mở `https://fleet.diepxuan.io.vn/`
+  không có token giờ hiện form nhập mã TOTP (Google Authenticator). Mã đúng
+  đặt cookie `fleet_session` ký stateless bằng `totp_secret`; token trong URL
+  (`?token=...`) và `Authorization: Bearer` vẫn vào thẳng. Mọi replica dùng
+  cùng `totp_secret` đều kiểm được cookie nên failover không cần session store.
+- **`ductn fleet:qr`** — in URI `otpauth://` và QR ra terminal để thêm vào
+  Google Authenticator. **`ductn fleet:totp:init`** sinh `totp_secret` trong
+  `/etc/ductnd/fleet.conf`, giữ nguyên các khoá khác.
+- **Discovery LAN tự động.** Agent phát beacon UDP broadcast + multicast
+  (cổng 8790, `255.255.255.255`, broadcast từng interface, `239.255.77.87`)
+  và tự mở gossip tới peer mới. Khi bật discovery (mặc định) và đã có token,
+  dashboard bind `0.0.0.0` thay vì loopback để máy khác gọi vào được.
+- **Gateway seed tự động.** Agent có `public_url` (và không phải `gateway`)
+  tự dial `wss://<public_url>/agent`; `gateway_url` ghi đè. Host gateway
+  không tự gọi vào tunnel của chính nó.
+- **Gossip tự xác thực khi chỉ chia sẻ `totp_secret`.** `/agent` chấp nhận
+  token suy từ `totp_secret` bên cạnh `agent_token` đặt tay, nên các máy
+  không phải chép `agent_token` bằng tay.
+- `segno` thêm vào `requirements.txt` cho QR; không bắt buộc và bị bỏ qua
+  trên Python < 3.8 (cùng marker với websockets).
+
+### Tests
+
+- Test cho OTP/session, QR, discovery và gateway seed.
+
 ## 5.8.10 - 2026-12-13
 
 ### Added
