@@ -6,10 +6,10 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+# ductn-m2 và ductn-lar đã tách sang repo riêng (diepxuan/ductn-m2,
+# diepxuan/ductn-lar) ở PR #71 — chỉ còn ductn-ll build tại repo này.
 PACKAGES = {
     "ductn-ll": ("ll", "1:1.0.0+ppa~1"),
-    "ductn-m2": ("m2", "1.0.0+ppa~1"),
-    "ductn-lar": ("lar", "1.0.0+ppa~1"),
 }
 
 
@@ -32,6 +32,7 @@ class TestSplitPackages(unittest.TestCase):
         control = (ROOT / "src" / "debian" / "control").read_text()
 
         self.assertNotIn("Package: ductn-ll\n", control)
+        # m2/lar vẫn là transitional package kéo repo riêng tương ứng
         self.assertIn("Package: m2\n", control)
         self.assertIn("Depends: ${misc:Depends}, ductn-m2\n", control)
         self.assertIn("Package: lar\n", control)
@@ -46,6 +47,9 @@ class TestSplitPackages(unittest.TestCase):
         self.assertIn("bash build.sh", workflow)
         for package in PACKAGES:
             self.assertIn(f'packages/{package}', build_script)
+        # hai wrapper đã tách repo không được quay lại build tại đây
+        self.assertNotIn("packages/ductn-m2", build_script)
+        self.assertNotIn("packages/ductn-lar", build_script)
 
         self.assertIn('echo "::warning::dput failed for', build_script)
         self.assertIn("build remains successful", build_script)
