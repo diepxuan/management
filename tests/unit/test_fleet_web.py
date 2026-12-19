@@ -465,3 +465,203 @@ class TestGossipForward(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAS_WS, "cần websockets>=12")
+class TestLoginAndCookie(unittest.TestCase):
+    def setUp(self):
+        from utils import fleet_auth
+        self.auth = fleet_auth
+        self.secret = fleet_auth.generate_secret()
+        self.cfg = {
+            "token": "view-tok",
+            "agent_token": "agent-tok",
+            "totp_secret": self.secret,
+            "listen": "127.0.0.1",
+            "port": "8787",
+        }
+
+    def _headers(self, **kw):
+        h = Headers()
+        for k, v in kw.items():
+            h[k.replace("_", "-")] = v
+        return h
+
+    def _code(self):
+        return self.auth.totp_code(self.secret)
+
+    def test_login_page_when_no_cookie(self):
+        r = fleet_web._login_response(self.cfg, {}, "GET")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn(b"Google Authenticator", r.body)
+        self.assertNotIn(b"token=", r.body)
+
+    def test_login_with_valid_code_sets_cookie(self):
+        r = fleet_web._login_response(self.cfg, {"code": [self._code()]}, "GET")
+        self.assertEqual(r.status_code, 302)
+        cookie = r.headers.get("Set-Cookie", "")
+        self.assertIn("fleet_session=v1.", cookie)
+        self.assertIn("HttpOnly", cookie)
+
+    def test_login_with_wrong_code_rejected(self):
+        r = fleet_web._login_response(self.cfg, {"code": ["000000"]}, "GET")
+        self.assertEqual(r.status_code, 401)
+        self.assertEqual(r.headers.get("Set-Cookie"), None)
+
+    def test_login_without_secret_configured(self):
+        cfg = {"token": "x", "totp_secret": ""}
+        r = fleet_web._login_response(cfg, {"code": ["123456"]}, "GET")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("Chưa cấu hình OTP", r.body.decode())
+
+    def test_view_token_still_works_without_cookie(self):
+        """URL kèm token vẫn vào thẳng — đúng như yêu cầu."""
+        self.assertTrue(
+            fleet_web._view_authorized(self.cfg, "/api/view?token=view-tok", self._headers())
+        )
+
+    def test_view_without_token_or_cookie_denied(self):
+        self.assertFalse(fleet_web._view_authorized(self.cfg, "/api/view", self._headers()))
+        # token sai thì không được đi đường cookie
+        self.assertFalse(
+            fleet_web._view_authorized(self.cfg, "/api/view?token=sai", self._headers())
+        )
+
+    def test_view_with_valid_cookie_allowed(self):
+        session = self.auth.make_session(self.secret)
+        h = self._headers(Cookie="fleet_session=" + session)
+        self.assertTrue(fleet_web._view_authorized(self.cfg, "/api/view", h))
+
+    def test_view_with_forged_cookie_denied(self):
+        h = self._headers(Cookie="fleet_session=v1.9999999999.deadbeef")
+        self.assertFalse(fleet_web._view_authorized(self.cfg, "/api/view", h))
+
+    def test_khong_dat_token_giu_hanh_vi_cu(self):
+        """Token rỗng = mở, giữ đúng ngữ nghĩa cũ kể cả khi có totp_secret."""
+        cfg = {"token": "", "totp_secret": self.secret}
+        self.assertTrue(fleet_web._view_authorized(cfg, "/api/view", self._headers()))
+
+    def test_agent_endpoint_ignores_browser_cookie(self):
+        """Cookie browser không được mở /agent; /agent chỉ nhận agent_token."""
+        session = self.auth.make_session(self.secret)
+        h = self._headers(Cookie="fleet_session=" + session)
+        self.assertFalse(fleet_web._authorized(self.cfg, "agent_token", "/agent", h))
+        self.assertTrue(
+            fleet_web._authorized(self.cfg, "agent_token", "/agent?token=agent-tok", h)
+        )
+
+
+@unittest.skipUnless(HAS_WS, "cần websockets>=12")
+class TestSeedsAndDiscovery(unittest.TestCase):
+    def setUp(self):
+        fleet_snapshot._STATIC.clear()
+        os.environ["DUCTN_NODE_ID"] = "self-node"
+        self.store = fleet_web.Store({
+            "interval": "3", "hop_limit": "3", "peers": ["10.0.0.1:8787"],
+            "discovery": "true", "discovery_port": "8790",
+        })
+
+    def tearDown(self):
+        fleet_snapshot._STATIC.clear()
+        os.environ.pop("DUCTN_NODE_ID", None)
+
+    def test_add_seed_tu_discovery(self):
+        self.store.add_seed("10.0.0.9:8787")
+        self.assertIn("10.0.0.9:8787", self.store.known_seeds)
+        self.assertIn("10.0.0.9:8787", self.store.view()["seeds"])
+
+    def test_add_seed_idempotent(self):
+        import asyncio
+
+        async def go():
+            self.store.add_seed("10.0.0.9:8787")
+            task = self.store.seed_tasks["10.0.0.9:8787"]
+            self.store.add_seed("10.0.0.9:8787")
+            self.assertIs(self.store.seed_tasks["10.0.0.9:8787"], task)
+            for t in list(self.store.seed_tasks.values()):
+                t.cancel()
+
+        asyncio.run(go())
+
+    def test_seeds_gop_tinh_va_discovery(self):
+        self.store.add_seed("10.0.0.9:8787")
+        seeds = self.store._seeds()
+        self.assertIn("10.0.0.1:8787", seeds)
+        self.assertIn("10.0.0.9:8787", seeds)
+
+    def test_gateway_seed_suy_tu_public_url(self):
+        store = fleet_web.Store({
+            "peers": [], "public_url": "https://fleet.diepxuan.io.vn",
+            "gateway": "false",
+        })
+        self.assertEqual(store._gateway_seed(), "wss://fleet.diepxuan.io.vn/agent")
+
+    def test_gateway_host_khong_tu_goi_vao_minh(self):
+        store = fleet_web.Store({
+            "peers": [], "public_url": "https://fleet.diepxuan.io.vn",
+            "gateway": "true",
+        })
+        self.assertEqual(store._gateway_seed(), "")
+
+    def test_gateway_url_dat_tay(self):
+        store = fleet_web.Store({"peers": [], "gateway_url": "wss://g.example/agent"})
+        self.assertEqual(store._gateway_seed(), "wss://g.example/agent")
+
+    def test_gateway_url_khong_co_scheme(self):
+        store = fleet_web.Store({"peers": [], "gateway_url": "fleet.diepxuan.io.vn"})
+        self.assertEqual(store._gateway_seed(), "wss://fleet.diepxuan.io.vn/agent")
+
+    def test_effective_listen_mo_ra_khi_co_discovery_va_token(self):
+        self.assertEqual(
+            fleet_web._effective_listen({"listen": "127.0.0.1", "token": "t", "discovery": "true"}),
+            "0.0.0.0",
+        )
+
+    def test_effective_listen_giu_loopback_khi_chua_co_token(self):
+        self.assertEqual(
+            fleet_web._effective_listen({"listen": "127.0.0.1", "token": "", "discovery": "true"}),
+            "127.0.0.1",
+        )
+
+    def test_effective_listen_tat_discovery(self):
+        self.assertEqual(
+            fleet_web._effective_listen({"listen": "127.0.0.1", "token": "t", "discovery": "false"}),
+            "127.0.0.1",
+        )
+
+
+@unittest.skipUnless(HAS_WS, "cần websockets>=12")
+class TestAgentDerivedToken(unittest.TestCase):
+    def setUp(self):
+        from utils import fleet_auth
+        self.auth = fleet_auth
+        self.secret = fleet_auth.generate_secret()
+
+    def _headers(self, **kw):
+        h = Headers()
+        for k, v in kw.items():
+            h[k.replace("_", "-")] = v
+        return h
+
+    def test_may_chi_co_totp_secret_van_nhan_agent_token_suy_ra(self):
+        """Hai máy cùng totp_secret tự xác thực /agent được mà không cần chép agent_token."""
+        cfg = {"token": "", "agent_token": "", "totp_secret": self.secret}
+        derived = self.auth.peer_token(self.secret)
+        self.assertTrue(
+            fleet_web._authorized(cfg, "agent_token", "/agent", self._headers(Authorization="Bearer " + derived))
+        )
+
+    def test_token_suy_ra_khong_dung_cho_browser(self):
+        cfg = {"token": "view", "agent_token": "agent", "totp_secret": self.secret}
+        derived = self.auth.peer_token(self.secret)
+        self.assertFalse(
+            fleet_web._view_authorized(cfg, "/api/view?token=" + derived, self._headers())
+        )
+
+    def test_totp_secret_sai_thi_token_suy_ra_khac(self):
+        other = self.auth.generate_secret()
+        cfg = {"token": "", "agent_token": "", "totp_secret": other}
+        derived = self.auth.peer_token(self.secret)
+        self.assertFalse(
+            fleet_web._authorized(cfg, "agent_token", "/agent", self._headers(Authorization="Bearer " + derived))
+        )

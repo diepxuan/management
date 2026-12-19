@@ -22,6 +22,8 @@ EXPECTED_MODULES = [
     "env_detect",
     "file",
     "fleet",
+    "fleet_auth",
+    "fleet_discovery",
     "git_utils",
     "gpg",
     "helpers",

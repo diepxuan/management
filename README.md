@@ -8,7 +8,7 @@
 - **Package chính:** `ductn`
 - **Package phụ (build tại đây):** `ductn-ll`
 - **Package phụ (đã tách repo riêng):** `ductn-lar` ([diepxuan/ductn-lar](https://github.com/diepxuan/ductn-lar)), `ductn-m2` ([diepxuan/ductn-m2](https://github.com/diepxuan/ductn-m2))
-- **Version hiện tại:** `5.8.10+ppa~1`
+- **Version hiện tại:** `5.8.11+ppa~1`
 - **CLI mới:** Python, entrypoint `src/ductn.py`
 - **Legacy CLI:** Bash scripts trong `src/var/lib/`
 - **Migration tracking:** `TASKS.md`
@@ -28,7 +28,7 @@ Package này gom các công cụ vận hành hệ thống nội bộ DiepXuan:
 
 ## Phiên bản hiện tại
 
-`5.8.10+ppa~1` — xem [CHANGELOG.md](CHANGELOG.md) và [`src/debian/changelog`](src/debian/changelog).
+`5.8.11+ppa~1` — xem [CHANGELOG.md](CHANGELOG.md) và [`src/debian/changelog`](src/debian/changelog).
 
 Lịch sử: [`docs/UPDATE-2026-07-05-release-5.7.1.md`](docs/UPDATE-2026-07-05-release-5.7.1.md), [`docs/UPDATE-2026-07-02-split-wrapper-packages.md`](docs/UPDATE-2026-07-02-split-wrapper-packages.md).
 
@@ -132,7 +132,7 @@ Quy ước hiện tại:
 | File | `d_file_cleanpath` | Chuẩn hóa tên/path file |
 | VM | `d_vm_info`, `d_vm_sync` | Thông tin VM và sync DNS A record qua DNS API nội bộ |
 | Environment | `d_env_detect` | Detect VM/container/environment |
-| Fleet | `d_fleet_serve`, `d_fleet_snapshot`, `d_fleet_status`, `d_fleet_url` | Dashboard web trạng thái toàn bộ host |
+| Fleet | `d_fleet_serve`, `d_fleet_snapshot`, `d_fleet_status`, `d_fleet_url`, `d_fleet_qr`, `d_fleet_totp_init` | Dashboard web trạng thái toàn bộ host, OTP login, discovery LAN |
 | Alias | `d_alias_ll` | Alias `ll` |
 
 ### Fleet dashboard
@@ -146,7 +146,14 @@ ductn fleet:serve --port 9000       # đổi cổng
 ductn fleet:snapshot --pretty       # xem dữ liệu thô của host này
 ductn fleet:url                     # in URL dashboard kèm token
 xdg-open "$(ductn fleet:url)"       # mở thẳng bằng trình duyệt
+sudo ductn fleet:totp:init          # sinh totp_secret (lần đầu)
+ductn fleet:qr                      # in QR để thêm vào Google Authenticator
 ```
+
+Mở dashboard **không có token** sẽ hiện form nhập mã 6 số OTP; mã đúng đặt
+cookie session stateless nên mọi replica dùng chung `totp_secret` đều kiểm
+được. Discovery LAN (UDP broadcast + multicast) và gateway `public_url` tự
+kết nối các agent khi bật `ductnd` — không cần khai báo `peers` tay.
 
 Cấu hình ở `/etc/ductnd/fleet.conf` (không có file thì dùng mặc định an toàn:
 bind `127.0.0.1`, không token). Đặt `public_url` nếu dashboard nằm sau

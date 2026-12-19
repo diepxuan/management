@@ -1,3 +1,31 @@
+diepxuan (5.8.11+ppa~1) noble; urgency=medium
+
+  * feat(fleet): TOTP login for the browser dashboard, QR enrollment on the
+    CLI, and automatic peer discovery.
+    - Browser: opening the dashboard without a token now shows a 6-digit OTP
+      form (Google Authenticator). A valid code sets a stateless `fleet_session`
+      cookie signed by `totp_secret`; `?token=...` and `Authorization: Bearer`
+      still enter directly. Every replica sharing the same `totp_secret` can
+      verify the cookie, so failover needs no session store.
+    - CLI: `ductn fleet:qr` prints the `otpauth://` URI and a terminal QR to
+      add to Google Authenticator; `ductn fleet:totp:init` generates
+      `totp_secret` in /etc/ductnd/fleet.conf without touching other keys.
+    - Discovery LAN: agents broadcast and multicast beacons on UDP 8790
+      (255.255.255.255, each interface broadcast, 239.255.77.87) and dial new
+      peers automatically. Same behaviour when `discovery = true` (default)
+      and a token is set: the dashboard binds 0.0.0.0 instead of loopback.
+    - Gateway seed: an agent with `public_url` but not `gateway = true` dials
+      `wss://<public_url>/agent`; `gateway_url` overrides it. The gateway
+      host does not dial its own tunnel.
+    - Automatic gossip auth when only `totp_secret` is shared: `/agent`
+      accepts a token derived from `totp_secret` (plus explicit
+      `agent_token`), so machines no longer need to copy `agent_token` by hand.
+    - `segno` added to requirements for the QR rendering; it is optional and
+      skipped on Python < 3.8 (same marker as websockets).
+  * test(fleet): OTP/session, QR, discovery and gateway-seed tests.
+
+ -- Bot <bot@diepxuan.corp>  Sat, 19 Dec 2026 11:00:00 +0700
+
 diepxuan (5.8.10+ppa~1) noble; urgency=medium
 
   * feat(fleet): add `ductn fleet:url` to print the dashboard address with

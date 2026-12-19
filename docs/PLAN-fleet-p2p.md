@@ -151,6 +151,13 @@ Chống giả mạo: mỗi agent có cặp khoá Ed25519 ở `/etc/ductnd/node.k
 thì không giả được máy khác. Dùng `cryptography` (đã phổ biến, PyInstaller
 bundle được).
 
+## Ghi chú triển khai 5.8.11
+
+Discovery LAN (UDP broadcast + multicast) và gateway seed từ `public_url` đã
+làm — xem `docs/FLEET-DASHBOARD.md`. Replica `fleet.diepxuan.io.vn` dùng cùng
+`totp_secret` và cùng token; cookie/session stateless nên host nào nhận request
+cũng xác thực được.
+
 ## 6. Gateway + Cloudflare Tunnel
 
 Agent **chỉ bind `127.0.0.1:8787`**. Không mở port nào ra LAN hay internet.
