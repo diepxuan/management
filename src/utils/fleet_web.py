@@ -673,12 +673,18 @@ def _view_authorized(cfg, path, headers):
     """Cache dành cho browser: token trong URL/Bearer hoặc cookie session.
 
     Có token thì vào thẳng (không cần OTP) — tiện cho lệnh ``fleet:url``.
-    Không có thì phải có cookie sinh ra từ OTP. Chưa đặt ``totp_secret`` mà
-    vẫn đặt token thì giữ hành vi cũ (401) để không nới quyền.
+    Không có token hợp lệ thì phải có cookie sinh ra từ OTP nếu đã cấu hình
+    ``totp_secret``. Không đặt token lẫn ``totp_secret`` mới để mở như cũ;
+    đặt ``totp_secret`` mà bỏ trống token thì vẫn bắt OTP.
     """
-    if _authorized(cfg, "token", path, headers):
+    token = (cfg.get("token") or "").strip()
+    secret = (cfg.get("totp_secret") or "").strip()
+    if token:
+        if _authorized(cfg, "token", path, headers):
+            return True
+    elif not secret:
         return True
-    if (cfg.get("totp_secret") or "").strip() and fleet_auth.cookie_valid(cfg, headers):
+    if secret and fleet_auth.cookie_valid(cfg, headers):
         return True
     return False
 

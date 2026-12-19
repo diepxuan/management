@@ -536,10 +536,20 @@ class TestLoginAndCookie(unittest.TestCase):
         h = self._headers(Cookie="fleet_session=v1.9999999999.deadbeef")
         self.assertFalse(fleet_web._view_authorized(self.cfg, "/api/view", h))
 
-    def test_khong_dat_token_giu_hanh_vi_cu(self):
-        """Token rỗng = mở, giữ đúng ngữ nghĩa cũ kể cả khi có totp_secret."""
-        cfg = {"token": "", "totp_secret": self.secret}
+    def test_khong_dat_token_lan_secret_giu_hanh_vi_mo(self):
+        cfg = {"token": "", "totp_secret": ""}
         self.assertTrue(fleet_web._view_authorized(cfg, "/api/view", self._headers()))
+
+    def test_dat_secret_ma_bo_trong_token_van_bat_otp(self):
+        """Có totp_secret thì không token vẫn phải qua cookie OTP."""
+        cfg = {"token": "", "totp_secret": self.secret}
+        self.assertFalse(fleet_web._view_authorized(cfg, "/api/view", self._headers()))
+        session = self.auth.make_session(self.secret)
+        self.assertTrue(
+            fleet_web._view_authorized(
+                cfg, "/api/view", self._headers(Cookie="fleet_session=" + session)
+            )
+        )
 
     def test_agent_endpoint_ignores_browser_cookie(self):
         """Cookie browser không được mở /agent; /agent chỉ nhận agent_token."""
