@@ -79,9 +79,6 @@ def _start_fleet_web():
         from . import fleet_snapshot
 
         cfg = fleet_snapshot.read_config()
-        if str(cfg.get("enabled", "true")).lower() in ("0", "false", "no", "off"):
-            logging.info("fleet: tắt trong %s", fleet_snapshot.FLEET_CONF_PATH)
-            return
 
         def _run():
             from . import fleet_web

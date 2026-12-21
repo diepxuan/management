@@ -8,7 +8,7 @@
 - **Package chính:** `ductn`
 - **Package phụ (build tại đây):** `ductn-ll`
 - **Package phụ (đã tách repo riêng):** `ductn-lar` ([diepxuan/ductn-lar](https://github.com/diepxuan/ductn-lar)), `ductn-m2` ([diepxuan/ductn-m2](https://github.com/diepxuan/ductn-m2))
-- **Version hiện tại:** `5.8.11+ppa~1`
+- **Version hiện tại:** `5.8.12+ppa~1`
 - **CLI mới:** Python, entrypoint `src/ductn.py`
 - **Legacy CLI:** Bash scripts trong `src/var/lib/`
 - **Migration tracking:** `TASKS.md`
@@ -28,7 +28,7 @@ Package này gom các công cụ vận hành hệ thống nội bộ DiepXuan:
 
 ## Phiên bản hiện tại
 
-`5.8.11+ppa~1` — xem [CHANGELOG.md](CHANGELOG.md) và [`src/debian/changelog`](src/debian/changelog).
+`5.8.12+ppa~1` — xem [CHANGELOG.md](CHANGELOG.md) và [`src/debian/changelog`](src/debian/changelog).
 
 Lịch sử: [`docs/UPDATE-2026-07-05-release-5.7.1.md`](docs/UPDATE-2026-07-05-release-5.7.1.md), [`docs/UPDATE-2026-07-02-split-wrapper-packages.md`](docs/UPDATE-2026-07-02-split-wrapper-packages.md).
 
@@ -132,33 +132,31 @@ Quy ước hiện tại:
 | File | `d_file_cleanpath` | Chuẩn hóa tên/path file |
 | VM | `d_vm_info`, `d_vm_sync` | Thông tin VM và sync DNS A record qua DNS API nội bộ |
 | Environment | `d_env_detect` | Detect VM/container/environment |
-| Fleet | `d_fleet_serve`, `d_fleet_snapshot`, `d_fleet_status`, `d_fleet_url`, `d_fleet_qr`, `d_fleet_totp_init` | Dashboard web trạng thái toàn bộ host, OTP login, discovery LAN |
+| Fleet | `d_fleet_serve`, `d_fleet_snapshot`, `d_fleet_status`, `d_fleet_url`, `d_fleet_qr` | Dashboard web trạng thái toàn bộ host, OTP login, discovery LAN |
 | Alias | `d_alias_ll` | Alias `ll` |
 
 ### Fleet dashboard
 
-`ductnd` mở một web dashboard chỉ-đọc ở `http://127.0.0.1:8787` để xem trạng
-thái các host trong fleet. Xem chi tiết ở [docs/FLEET-DASHBOARD.md](docs/FLEET-DASHBOARD.md).
+`ductnd` mở một web dashboard chỉ-đọc ở cổng `8787` (bind `0.0.0.0`) để xem
+trạng thái các host trong fleet. Xem chi tiết ở [docs/FLEET-DASHBOARD.md](docs/FLEET-DASHBOARD.md).
 
 ```bash
 sudo ductn fleet:serve              # chạy trực tiếp, cổng 8787
-ductn fleet:serve --port 9000       # đổi cổng
+ductn fleet:serve --port 9000       # đổi cổng để test
 ductn fleet:snapshot --pretty       # xem dữ liệu thô của host này
-ductn fleet:url                     # in URL dashboard kèm token
+ductn fleet:url                     # in URL công khai đã học
+ductn fleet:url --all               # mọi domain đã học
 xdg-open "$(ductn fleet:url)"       # mở thẳng bằng trình duyệt
-sudo ductn fleet:totp:init          # sinh totp_secret (lần đầu)
 ductn fleet:qr                      # in QR để thêm vào Google Authenticator
 ```
 
-Mở dashboard **không có token** sẽ hiện form nhập mã 6 số OTP; mã đúng đặt
-cookie session stateless nên mọi replica dùng chung `totp_secret` đều kiểm
-được. Discovery LAN (UDP broadcast + multicast) và gateway `public_url` tự
-kết nối các agent khi bật `ductnd` — không cần khai báo `peers` tay.
-
-Cấu hình ở `/etc/ductnd/fleet.conf` (không có file thì dùng mặc định an toàn:
-bind `127.0.0.1`, không token). Đặt `public_url` nếu dashboard nằm sau
-domain/tunnel, khi đó `ductn fleet:url` in đúng địa chỉ công khai thay vì
-địa chỉ bind.
+Mở dashboard sẽ hiện form nhập mã 6 số OTP; mã đúng đặt cookie session
+stateless nên mọi replica đều kiểm được. **Không còn file cấu hình
+`/etc/ductnd/fleet.conf`**: bind, discovery LAN (UDP broadcast + multicast),
+TOTP secret đều cố định trong code; origin công khai tự học từ Host header
+khi request đi qua Cloudflare Tunnel rồi lan qua gossip. Không cần khai báo
+`peers`, `token`, `public_url` hay bất cứ thứ gì khác. Repo/PPA public nên
+secret trong code là công khai — lớp bảo vệ thật là Cloudflare Access.
 
 `sudo ductn service:status` giữ nguyên output chi tiết của init system: `systemctl status ductnd` trên Linux và `launchctl print system/com.diepxuan.ductnd` trên macOS.
 

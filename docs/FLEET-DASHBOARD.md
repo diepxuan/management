@@ -15,86 +15,72 @@ Không cần database, không cần server trung tâm, không build frontend.
 ## Chạy thử
 
 ```bash
-sudo ductn fleet:serve                 # http://127.0.0.1:8787
-ductn fleet:serve --port 9000 --listen 0.0.0.0   # cần token, xem bên dưới
+sudo ductn fleet:serve                 # bind 0.0.0.0:8787
+ductn fleet:serve --port 9000          # chỉ đổi cổng để test
 ductn fleet:snapshot --pretty          # dữ liệu thô của host hiện tại
 ```
 
 Khi chạy như một phần của `ductnd` service, dashboard tự khởi động trong
-thread riêng. Tắt bằng `enabled = false` trong config.
+thread riêng, **không tắt được bằng file cấu hình** — trạng thái luôn bật.
 
-## Cấu hình
+## Không còn file cấu hình
 
-`/etc/ductnd/fleet.conf`:
+Từ 5.8.12 không còn `/etc/ductnd/fleet.conf`. Mọi thứ cố định trong code
+(`fleet_snapshot.FLEET_CONFIG`, `fleet_auth.TOTP_SECRET`):
 
-```ini
-[fleet]
-enabled  = true                 ; false để tắt hẳn
-listen   = 127.0.0.1            ; mặc định chỉ loopback
-port     = 8787
-token    =                       ; bắt buộc nếu listen khác loopback
-interval = 3                     ; giây giữa hai lần đo
-peers    = 10.0.0.10:8787, 10.0.0.11:8787
-```
+| Mục | Giá trị |
+|---|---|
+| Bind | `0.0.0.0:8787` |
+| Discovery LAN | Luôn bật, UDP `8790`, broadcast + multicast `239.255.77.87` |
+| Interval / hop | 3 giây / 3 hop |
+| TLS verify | Bật |
+| TOTP secret | `fleet_auth.TOTP_SECRET` dùng chung mọi bản cài |
 
-`peers` là **seed** cho gossip: mỗi agent gọi ra các seed này, không cần
-danh sách đầy đủ. Chỉ cần 2–4 seed là mesh tự lan. Trang web chỉ nối **một**
-agent và nhận view đã gộp.
+Không còn `token`, `agent_token`, `peers`, `public_url`, `gateway`,
+`gateway_url`, `discovery`, `discovery_port`. File cũ (nếu còn sót trên máy)
+bị bỏ qua hoàn toàn và có thể xoá.
 
-Không có file config thì mọi thứ vẫn chạy với mặc định an toàn.
-
-Biến môi trường dùng cho test và cho nhiều instance trên một máy:
+Biến môi trường chỉ dùng cho test/nhiều instance tạm:
 
 | Biến | Ý nghĩa |
 |---|---|
-| `DUCTN_FLEET_CONF` | Đổi đường dẫn file config |
-| `public_url` | Địa chỉ công khai, dùng cho `fleet:url` (ví dụ `https://fleet.diepxuan.io.vn`) |
-| `DUCTN_NODE_ID` | Ghi đè node id (cần khi clone VM trùng machine-id) |
-
-Các khoá mới cho OTP và discovery:
-
-| Khoá | Ý nghĩa |
-|---|---|
-| `totp_secret` | Secret base32 dùng chung cho Google Authenticator; cũng dùng ký cookie session và suy token gossip |
-| `discovery` | Bật beacon LAN (mặc định `true`) |
-| `discovery_port` | Cổng UDP nhận/phát beacon (mặc định `8790`) |
-| `gateway_url` | Ghi đè seed gateway; mặc định suy từ `public_url` |
+| `DUCTN_NODE_ID` | Ghi đè node id (khi clone VM trùng machine-id) |
+| `DUCTN_FLEET_STATE_PATH` | Đổi file state origin (mặc định `/var/lib/ductnd/fleet-origins.json`) |
+| `DUCTN_FLEET_CONF` | Không còn dùng để đọc cấu hình; giữ lại chỉ cho test cũ, bị bỏ qua |
 
 ## Mở dashboard
 
-Trang cần token, nên mở bằng tay rất dễ sai. Lệnh này in ra URL đầy đủ:
-
 ```bash
-ductn fleet:url                 # https://fleet.diepxuan.io.vn?token=...
-ductn fleet:url --no-token      # chỉ địa chỉ, không kèm token
+ductn fleet:url              # origin công khai đầu tiên (bootstrap nếu chưa học)
+ductn fleet:url --all        # in mọi origin đã học, mỗi dòng một URL
 xdg-open "$(ductn fleet:url)"
 ```
 
-`fleet:url` lấy `public_url` trong `/etc/ductnd/fleet.conf`; không có thì
-dựng từ `listen` + `port` (`0.0.0.0` được đổi thành `127.0.0.1` vì đó là
-địa chỉ bind, không phải địa chỉ gõ vào trình duyệt). Lệnh chỉ in đúng một
-dòng URL ra stdout nên dùng được trong pipe.
-
-Lưu ý: mở **trần** địa chỉ mà không có token sẽ hiện form đăng nhập OTP (xem
-bên dưới). `?token=...` vẫn vào thẳng.
+`fleet:url` đọc state origin đã học từ Host header của request đi qua
+Cloudflare Tunnel, cộng origin bootstrap `https://fleet.diepxuan.io.vn`.
+Chưa học được origin nào thì trả `http://127.0.0.1:8787`. Lệnh in đúng URL
+ra stdout nên pipe được; **không còn token** trong URL.
 
 ### Đăng nhập OTP 6 số
 
-Mở dashboard không kèm token: hiện form nhập mã 6 số (Google Authenticator).
-Mã đúng đặt cookie `fleet_session`, ký HMAC stateless từ `totp_secret` — mọi
-replica dùng cùng `totp_secret` đều kiểm được cookie, nên failover qua nhiều
-host không cần session store.
+Mở dashboard: nếu chưa có cookie session thì hiện form nhập mã 6 số
+(Google Authenticator). Mã đúng đặt cookie `fleet_session`, ký HMAC stateless
+suy từ secret chung — mọi replica xác thực được cookie của nhau, failover
+qua nhiều host không cần session store.
 
 ```bash
-sudo ductn fleet:totp:init   # sinh totp_secret (giữ nguyên khoá khác)
 ductn fleet:qr               # URI otpauth + QR ra terminal
 ```
 
-Quét QR bằng Google Authenticator (hoặc thêm URI bằng tay) để có mã 6 số.
+Quét QR bằng Google Authenticator (hoặc thêm URI bằng tay). Secret cố định
+trong code nên mọi máy in cùng một QR, quét một lần dùng cho mọi dashboard.
 
-Trong `/etc/ductnd/fleet.conf` của **mọi** máy phải cùng `totp_secret` thì
-login mới failover được; `/agent` cũng chấp nhận token suy từ secret này nên
-các máy chỉ cần cùng secret là tự gossip được, không phải chép `agent_token`.
+**Không còn `?token=...` hay `Authorization: Bearer` cho browser.** Chỉ OTP
+hoặc cookie session. `/agent` dùng token gossip suy từ cùng secret, không cần
+chép tay.
+
+Lưu ý: repo/PPA public nên secret trong code là công khai; đây là lớp ngăn
+truy cập tình cờ, lớp bảo vệ thật là Cloudflare Access đặt trước domain.
 
 ## API
 
@@ -108,15 +94,16 @@ Một cổng duy nhất phục vụ cả HTTP và WebSocket.
 | `GET /ws` | WebSocket, đẩy view mỗi chu kỳ |
 | `GET /favicon.ico` | 204 |
 
-Token (nếu đặt) nhận qua `?token=...` hoặc header `Authorization: Bearer ...`.
-Browser không token dùng cookie `fleet_session` lấy từ `/login?code=...`.
-`/agent` nhận `agent_token` (hoặc token suy từ `totp_secret`).
+Browser chỉ dùng cookie `fleet_session` lấy từ `/login?code=...` (OTP 6 số);
+`/agent` chỉ nhận token gossip suy từ secret chung. Không còn token URL/Bearer,
+không còn `agent_token` cấu hình tay.
 
 ## Gossip — nhiều mạng, có VPS cloud
 
-Mỗi agent giữ kết nối **outbound** tới các seed trong `peers`. Khi nhận
-snapshot mới hơn, nó lưu rồi forward cho các kết nối khác (hop ≤ `hop_limit`,
-mặc định 3). Nhờ vậy agent nào cũng có view đủ của cả fleet.
+Mỗi agent giữ kết nối **outbound** tới peer tìm thấy qua discovery LAN và
+tới origin công khai đã học. Khi nhận snapshot mới hơn, nó lưu rồi forward
+cho các kết nối khác (hop ≤ 3). Nhờ vậy agent nào cũng có view đủ của cả
+fleet.
 
 **Chỉ dùng outbound.** Máy sau NAT (LAN) vẫn tham gia được mà không cần mở
 cổng: nó gọi ra VPS, và VPS trả lời ngược lại trên chính kết nối đó. Không
@@ -138,25 +125,39 @@ cần port forwarding, không cần VPN.
 Hai mạng khác nhau, không thấy nhau trực tiếp, nhưng cùng gọi VPS → thấy
 nhau đủ. VPS đóng vai trò relay.
 
-Discovery LAN có thể bỏ khai báo `peers` tay: agent phát beacon UDP broadcast
-+ multicast (mặc định cổng 8790) và tự mở kết nối tới peer mới. Agent có
-`public_url` mà không phải `gateway` cũng tự gọi
-`wss://<public_url>/agent`; gateway host không tự gọi vào tunnel của mình.
-Khi bật discovery (mặc định) và đã có token, dashboard bind `0.0.0.0` thay vì
-loopback để máy khác LAN gọi vào được — vẫn bắt buộc có token/session.
+Discovery LAN **luôn bật**: agent phát beacon UDP broadcast + multicast cổng
+8790 và tự mở kết nối tới peer mới. Không khai báo `peers` tay, không cấu
+hình gì.
 
-Gợi ý khai báo:
+### Origin công khai tự học (nhiều domain)
 
-```ini
-# trên máy LAN
-peers = vps.diepxuan.io.vn:8787, 10.0.0.10:8787
+Host nào nhận request qua Cloudflare Tunnel sẽ thấy `Host` là domain công
+khai. Module `fleet_origins`:
 
-# trên VPS (hub)
-listen = 0.0.0.0
-token = <token-xem>
-agent_token = <token-gossip>
-# peers để trống — hub không cần gọi đi đâu
-```
+- chỉ ghi nhận request **từ loopback** (cloudflared nối vào 127.0.0.1/::1),
+  Host là tên miền hợp lệ; request trực tiếp từ LAN tới 0.0.0.0 bị bỏ qua để
+  tránh máy LAN đầu độc danh sách;
+- lưu state `/var/lib/ductnd/fleet-origins.json` (mode 600, atomic), entry
+  `{url, node_id, ts}`, TTL 30 ngày;
+- `https://<host>` được đổi thành seed `wss://<host>/agent`; node nào cũng
+  dial các origin đã học, trừ origin chỉ do chính node mình phục vụ;
+- danh sách origin lan qua gossip (message `origins`, forward theo hop); node
+  chỉ nhận request thật mới ghi origin mới, còn lại chỉ gộp;
+- bootstrap `https://fleet.diepxuan.io.vn` luôn có để node mới/máy ngoài LAN
+  tìm được gateway đầu tiên; các domain khác tự học sau đó.
+
+Failover nhiều domain/nhiều connector: cùng một origin có thể do nhiều node
+quảng bá; nếu seed trỏ về chính node này thì dial vẫn thử lại (origin công
+khai có thể có connector khác), còn seed LAN trỏ về chính mình thì bỏ.
+
+### Đồng bộ những gì
+
+| Dữ liệu | Cách đồng bộ |
+|---|---|
+| Cấu hình/secret | Không cần — cùng build, cố định trong code |
+| Snapshot node | Gossip hiện có |
+| Origin công khai | Gossip message `origins` + state file |
+| `node.id` | **Không** sync — phải khác nhau từng máy |
 
 ### Chống trùng kết nối
 
@@ -183,8 +184,9 @@ nội bộ thư viện, agent gửi frame `hello` đầu tiên; nhận được 
 chuyển sang chế độ agent. Token vẫn kiểm tra theo path ở `process_request`
 nên quyền không bị nới.
 
-**Phân biệt hub với mesh.** Máy hub không có `peers` nên hiển thị
-`peers_configured = 0`; trang ghi `(hub)` thay vì `2/0` khó hiểu.
+**Chân trang.** Hiển thị gateway, số peer gossip và danh sách origin đã học
+(`view.origins`), thay cho `peers_configured` cũ (nay cùng giá trị với
+`origins` để tương thích ngược).
 
 ## Proxmox: VM và LXC
 
@@ -208,17 +210,9 @@ Nó không mở cổng nào, không cần token, không cần gọi qua mạng. 
 phân đoạn — node PVE không cho ai kết nối vào — đây là đường duy nhất, và
 cũng là đường an toàn nhất.
 
-Agent trên PVE chỉ cần **gọi ra** một seed:
-
-```ini
-[fleet]
-enabled = true
-listen = 127.0.0.1        ; không mở cổng, không ai vào được cũng không sao
-peers = <hub>:8787
-agent_token = <token-gossip>
-```
-
-Nó đẩy snapshot ra hub. Không cần mở firewall, không cần route từ ngoài vào.
+Agent trên PVE không cần cấu hình gì: discovery LAN hoặc origin bootstrap sẽ
+đưa nó tới hub. Nó đẩy snapshot ra hub, không cần mở firewall hay route từ
+ngoài vào.
 
 ### Chi tiết đáng biết
 
@@ -353,4 +347,4 @@ Giai đoạn 4: cài cloudflared trên máy hub, trỏ `fleet.diepxuan.io.vn` v�
 `127.0.0.1:8787`, đặt Cloudflare Access trước đó.
 
 Ký snapshot bằng Ed25519 (chống giả mạo node) nằm trong giai đoạn 4 — hiện
-tại tin nhau qua `agent_token` dùng chung.
+tại tin nhau qua token gossip suy từ secret dùng chung trong code.

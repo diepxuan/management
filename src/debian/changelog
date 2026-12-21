@@ -1,3 +1,22 @@
+diepxuan (5.8.12+ppa~1) noble; urgency=medium
+
+  * feat(fleet): remove /etc/ductnd/fleet.conf, learn public origins from
+    request Host header, TOTP-only auth.
+    - No config file: bind 0.0.0.0:8787, discovery always on (UDP 8790,
+      broadcast + multicast), interval 3, hop 3; old keys ignored.
+    - Browser auth is TOTP 6 digits -> stateless fleet_session cookie;
+      URL token/Bearer removed from view endpoints. /agent uses the gossip
+      token derived from the shared secret in code.
+    - totp_secret fixed in fleet_auth.TOTP_SECRET; drop fleet:totp:init.
+    - New fleet_origins module: learn https origins from Host of requests
+      arriving from loopback (Cloudflare Tunnel), persist to
+      /var/lib/ductnd/fleet-origins.json, gossip origins between nodes,
+      bootstrap https://fleet.diepxuan.io.vn, fleet:url --all.
+    - Note: repository and PPA are public, so the embedded secret is public
+      by design; Cloudflare Access is the real access control layer.
+
+ -- Bot <bot@diepxuan.corp>  Mon, 21 Dec 2026 10:00:00 +0700
+
 diepxuan (5.8.11+ppa~1) noble; urgency=medium
 
   * feat(fleet): TOTP login for the browser dashboard, QR enrollment on the

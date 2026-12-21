@@ -108,14 +108,12 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class TestQrAndTotpInit(unittest.TestCase):
-    def test_qr_uses_secret_and_prints_uri(self):
+class TestQr(unittest.TestCase):
+    def test_qr_dung_secret_co_dinh(self):
         from utils import fleet_serve
-        cfg = {"totp_secret": "JBSWY3DPEHPK3PXP"}
-        uri = fleet_serve.otpauth_uri(cfg)
+        uri = fleet_serve.otpauth_uri()
         self.assertIn("otpauth://totp/", uri)
-        self.assertIn("secret=JBSWY3DPEHPK3PXP", uri)
-        self.assertEqual(fleet_serve.otpauth_uri({"totp_secret": ""}), "")
+        self.assertIn("secret=" + fleet_serve.fleet_auth.TOTP_SECRET, uri)
 
     def test_qr_render_khong_lam_chet_khi_thieu_segno(self):
         from utils import fleet_serve
@@ -129,32 +127,3 @@ class TestQrAndTotpInit(unittest.TestCase):
 
         with patch.object(builtins, "__import__", side_effect=fake_import):
             self.assertEqual(fleet_serve.render_qr("otpauth://totp/x"), "")
-
-    def test_totp_init_ghi_secret_va_giu_khoa_khac(self):
-        import tempfile
-        from utils import fleet_serve, fleet_snapshot
-
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "fleet.conf")
-            with open(path, "w", encoding="utf-8") as f:
-                f.write("[fleet]\ntoken = abc\npublic_url = https://x.vn\n")
-            with patch.dict(os.environ, {"DUCTN_FLEET_CONF": path}):
-                fleet_serve.d_fleet_totp_init([])
-                cfg = fleet_snapshot.read_config()
-        self.assertTrue(cfg["totp_secret"])
-        self.assertEqual(cfg["token"], "abc")
-        self.assertEqual(cfg["public_url"], "https://x.vn")
-        self.assertEqual(len(cfg["totp_secret"]), 32)
-
-    def test_totp_init_khong_ghi_de_khi_da_co(self):
-        import tempfile
-        from utils import fleet_serve, fleet_snapshot
-
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "fleet.conf")
-            with open(path, "w", encoding="utf-8") as f:
-                f.write("[fleet]\ntotp_secret = JBSWY3DPEHPK3PXP\n")
-            with patch.dict(os.environ, {"DUCTN_FLEET_CONF": path}):
-                fleet_serve.d_fleet_totp_init([])
-                cfg = fleet_snapshot.read_config()
-        self.assertEqual(cfg["totp_secret"], "JBSWY3DPEHPK3PXP")

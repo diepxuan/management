@@ -128,6 +128,33 @@ tính năng chưa port → salvage sang Python rồi xoá. Xem
 
 ---
 
+## Version 5.8.12 Working Baseline
+
+**Version:** `5.8.12+ppa~1`
+**Branch:** `feat/fleet-autoconf-5.8.12`
+**Scope:** Bỏ `fleet.conf`, TOTP-only, `totp_secret` hardcode, `public_url` tự học nhiều domain, discovery luôn bật.
+**Workflow reference:** `docs/VERSION-WORKFLOW.md`
+
+### ✅ Task 5.8.12-001: Fleet không cấu hình + origin tự học
+
+| Hạng mục | Thay đổi | Trạng thái |
+|---|---|---|
+| Config | Bỏ `/etc/ductnd/fleet.conf`, hằng số `FLEET_CONFIG` | ✅ |
+| Auth | TOTP 6 số + cookie; bỏ `token`/`agent_token`/Bearer | ✅ |
+| Secret | `fleet_auth.TOTP_SECRET` cố định; bỏ `fleet:totp:init` | ✅ |
+| Origin | `fleet_origins.py`: học Host từ loopback, state file, gossip, bootstrap | ✅ |
+| Discovery | Luôn bật UDP 8790, không cờ tắt | ✅ |
+| CLI | `fleet:url --all`, `fleet:qr` dùng secret cố định | ✅ |
+| Docs | `docs/FLEET-DASHBOARD.md`, `docs/UPDATE-2026-12-21-fleet-autoconf.md`, README, CHANGELOG | ✅ |
+
+- **Status:** ✅ COMPLETED
+- **Validation:** unittest fleet 137 test; toàn bộ suite 485 test.
+- **Security rule:** secret trong code là công khai (repo/PPA public); Cloudflare Access là lớp bảo vệ thật.
+- **Origin rule:** chỉ học Host từ request loopback; origin chỉ do chính node phục vụ thì không tự dial, có nhiều owner thì vẫn dial (failover).
+- **Docs:** `docs/UPDATE-2026-12-21-fleet-autoconf.md`.
+
+---
+
 ## Version 5.8.11 Working Baseline
 
 **Version:** `5.8.11+ppa~1`

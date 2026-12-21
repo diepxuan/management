@@ -106,20 +106,15 @@
 (function () {
   'use strict'
 
-  // ---- token: đọc từ URL một lần, giữ trong session ----
-  var params = new URLSearchParams(location.search)
-  var TOKEN = params.get('token') || sessionStorage.getItem('ductn_fleet_token') || ''
-  if (TOKEN) sessionStorage.setItem('ductn_fleet_token', TOKEN)
-
   var nodes = new Map()      // node_id -> snapshot
   var links = new Map()      // base URL -> {ws, state}
-  var peerInfo = { gateway: '', connected: 0, configured: 0 }
+  var peerInfo = { gateway: '', connected: 0, configured: 0, origins: [] }
   var pveGuests = []
   var sortKey = 'hostname'
   var sortAsc = true
 
   function qs(prefix) {
-    return TOKEN ? prefix + '?token=' + encodeURIComponent(TOKEN) : prefix
+    return prefix
   }
 
   function esc(s) {
@@ -214,7 +209,8 @@
           peerInfo = {
             gateway: d.gateway,
             connected: (d.peers || []).length,
-            configured: (d.peers_configured || []).length
+            configured: (d.peers_configured || []).length,
+            origins: d.origins || []
           }
         }
       })
@@ -356,8 +352,8 @@
     document.getElementById('foot').textContent =
       'gateway: ' + (peerInfo.gateway || '?') +
       '  ·  peer gossip: ' + peerInfo.connected +
-      (peerInfo.configured ? '/' + peerInfo.configured : ' (hub)') +
-      '  ·  nguồn: ' + Array.from(links.keys()).join('  ·  ')
+      '  ·  origin: ' + (peerInfo.origins || []).join('  ·  ') +
+      (peerInfo.origins && peerInfo.origins.length ? '' : ' (localhost)')
   }
 
   document.getElementById('q').addEventListener('input', render)

@@ -91,37 +91,30 @@ class TestNodeId(Base):
 
 
 class TestConfig(Base):
-    def test_mac_dinh_bind_loopback_va_khong_token(self):
-        with patch.dict(os.environ, {"DUCTN_FLEET_CONF": "/nonexistent/x.conf"}):
-            cfg = fleet_snapshot.read_config()
-        self.assertEqual(cfg["listen"], "127.0.0.1")
-        self.assertEqual(cfg["token"], "")
-        self.assertEqual(cfg["enabled"], "true")
+    def test_cau_hinh_co_dinh_trong_code(self):
+        cfg = fleet_snapshot.read_config()
+        self.assertEqual(cfg["listen"], "0.0.0.0")
+        self.assertEqual(cfg["port"], "8787")
+        self.assertEqual(cfg["discovery"], "true")
+        self.assertEqual(cfg["discovery_port"], "8790")
+        self.assertNotIn("token", cfg)
+        self.assertNotIn("public_url", cfg)
+        self.assertNotIn("totp_secret", cfg)
 
-    def test_doc_file_that(self):
+    def test_bo_qua_file_fleet_conf_cu(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "fleet.conf")
             with open(path, "w", encoding="utf-8") as f:
-                f.write(
-                    "[fleet]\nlisten = 0.0.0.0\nport = 9999\ntoken = abc\n"
-                    "peers = 10.0.0.1:8787, 10.0.0.2:8787\ninterval = 5\n"
-                )
+                f.write("[fleet]\nlisten = 127.0.0.1\nport = 9999\ntoken = abc\n")
             with patch.dict(os.environ, {"DUCTN_FLEET_CONF": path}):
                 cfg = fleet_snapshot.read_config()
         self.assertEqual(cfg["listen"], "0.0.0.0")
-        self.assertEqual(cfg["port"], "9999")
-        self.assertEqual(cfg["token"], "abc")
-        self.assertEqual(cfg["peers"], ["10.0.0.1:8787", "10.0.0.2:8787"])
-        self.assertEqual(cfg["interval"], "5")
+        self.assertEqual(cfg["port"], "8787")
 
-    def test_file_hong_khong_lam_chet(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "bad.conf")
-            with open(path, "w", encoding="utf-8") as f:
-                f.write("day khong phai ini [[[\n")
-            with patch.dict(os.environ, {"DUCTN_FLEET_CONF": path}):
-                cfg = fleet_snapshot.read_config()
-        self.assertEqual(cfg["listen"], "127.0.0.1")
+    def test_moi_lan_goi_tra_ban_sao_moi(self):
+        a = fleet_snapshot.read_config()
+        a["listen"] = "127.0.0.1"
+        self.assertEqual(fleet_snapshot.read_config()["listen"], "0.0.0.0")
 
 
 class TestCollect(Base):
