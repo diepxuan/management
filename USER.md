@@ -30,9 +30,8 @@
 
 ## 4. Git Discipline
 
-- Không tự ý push / tạo PR / merge
-- Không cập nhật PR cũ
-- Mỗi task = 1 branch mới = 1 PR mới
+- Được tự tạo PR cho task/heartbeat; chỉ commit + push lên PR mới hoặc PR đang mở liên quan; không push main; không tự merge/close
+- Mỗi task = 1 branch mới = 1 PR mới, hoặc cập nhật PR đang mở liên quan
 - Luôn chờ review trước khi merge
 
 ---

@@ -10,7 +10,7 @@
 | **Binary packages** | `ductn`, `lar`, `m2`, `ductn-ll` |
 | **Maintainer** | Tran Ngoc Duc <ductn@diepxuan.com> |
 | **PPA** | https://ppa.diepxuan.com |
-| **Workspace** | `/root/.openclaw/workspace/projects/ductnd/` |
+| **Workspace** | `/root/management/` |
 
 ## 2. Trạng thái
 
@@ -97,7 +97,7 @@ Không xóa Bash cũ khi chưa chắc command Python tương đương đã đủ
 - **Xưng hô:** em / Sếp / đệ (sub-agent)
 - **Ngôn ngữ:** tiếng Việt, không emoji
 - **Quy trình:** đọc SOUL.md → USER.md → IDENTITY.md → memory/YYYY-MM-DD.md
-- **Rules:** không push/PR/merge khi chưa được phép; không sửa production config khi không được yêu cầu; mỗi task = 1 branch = 1 PR.
+- **Rules:** tự tạo PR cho task/heartbeat, chỉ commit + push lên PR mới hoặc PR đang mở liên quan; không push main, không tự merge/close; không sửa production config khi không được yêu cầu; mỗi task = 1 branch mới = 1 PR mới hoặc cập nhật PR đang mở liên quan.
 
 ## 10. Tài liệu liên quan
 

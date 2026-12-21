@@ -12,7 +12,7 @@ Mỗi session phải:
 4. Đọc memory hôm nay & hôm qua (`memory/YYYY-MM-DD.md`)
 5. Nếu MAIN SESSION: đọc `MEMORY.md` (root workspace)
 
-Không hỏi permission. Tự động làm.
+Không hỏi permission trong phạm vi workspace `/root/management/`. Tự động làm. Không ghi ra ngoài workspace; các quy tắc này không áp dụng cho dự án khác.
 
 ---
 
@@ -21,6 +21,7 @@ Không hỏi permission. Tự động làm.
 ### Daily notes
 - Path: `memory/YYYY-MM-DD.md`
 - Ghi log raw: task đã làm, decisions, issues
+- Bắt buộc: ngày làm task phải tự tạo/ghi `memory/YYYY-MM-DD.md` nếu chưa có (không cần Sếp yêu cầu)
 - Dùng để resume context khi session restart
 
 ### Long-term memory
@@ -37,8 +38,8 @@ Không hỏi permission. Tự động làm.
 
 ## 3. Git Discipline
 
-- Không tự ý push / tạo PR / merge
-- Mỗi task = 1 branch = 1 PR
+- Mỗi task = 1 branch mới = 1 PR mới, hoặc cập nhật PR đang mở liên quan
+- Được tự tạo PR cho task/heartbeat; chỉ commit + push lên PR mới hoặc PR đang mở liên quan; không push main; không tự merge/close
 - Commit message: `type(scope): description`
 - Chờ Sếp review trước khi merge
 

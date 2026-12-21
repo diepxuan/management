@@ -58,8 +58,8 @@ DiepXuan Personal Package — công cụ vận hành hệ thống nội bộ, ph
 
 ## 5. Git Discipline
 
-- Không tự ý push / tạo PR / merge
-- Mỗi task = 1 branch = 1 PR
+- Được tự tạo PR cho task/heartbeat; chỉ commit + push lên PR mới hoặc PR đang mở liên quan; không push main; không tự merge/close
+- Mỗi task = 1 branch mới = 1 PR mới, hoặc cập nhật PR đang mở liên quan
 - Commit message: `type(scope): description`
 - Chờ Sếp review trước khi merge
 

@@ -273,7 +273,7 @@ System dependencies chính được khai báo trong `src/debian/control`, gồm 
 
 - Không làm trực tiếp trên `main` khi có code change lớn.
 - Mỗi task nên có branch riêng.
-- Không push/PR/merge khi chưa được phép.
+- Được tự tạo PR cho task/heartbeat; chỉ commit + push lên PR mới hoặc PR đang mở liên quan; không push main; không tự merge/close.
 - Không commit secrets, `.env`, token hoặc API key.
 - Không sửa production config nếu không có yêu cầu rõ.
 - Mọi module mới hoặc thay đổi hành vi quan trọng cần cập nhật tài liệu.
