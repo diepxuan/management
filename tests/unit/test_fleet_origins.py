@@ -115,6 +115,12 @@ class TestStore(unittest.TestCase):
         self.assertNotIn("https://self.example.vn", self.store.urls_for_dial("self"))
         self.assertIn("https://self.example.vn", self.store.urls_for_dial("other"))
 
+    def test_owners_of(self):
+        self.store.record("https://shared.example.vn", "self")
+        self.store.record("https://shared.example.vn", "other")
+        self.assertEqual(self.store.owners_of("https://shared.example.vn"), {"self", "other"})
+        self.assertEqual(self.store.owners_of("https://khac.example.vn"), set())
+
     def test_urls_for_dial_giu_origin_co_nhieu_owner(self):
         self.store.record("https://shared.example.vn", "self")
         self.store.record("https://shared.example.vn", "other")

@@ -147,8 +147,12 @@ khai. Module `fleet_origins`:
   tìm được gateway đầu tiên; các domain khác tự học sau đó.
 
 Failover nhiều domain/nhiều connector: cùng một origin có thể do nhiều node
-quảng bá; nếu seed trỏ về chính node này thì dial vẫn thử lại (origin công
-khai có thể có connector khác), còn seed LAN trỏ về chính mình thì bỏ.
+quảng bá. Nếu seed trỏ về chính node này:
+
+- origin **chỉ** do chính node này quảng bá → bỏ dial, xoá khỏi known_seeds
+  (tránh vòng lặp log "trùng node_id" mỗi 5 giây);
+- origin do node khác cũng quảng bá → vẫn thử lại để tới connector kia.
+- seed LAN trỏ về chính mình → bỏ hẳn.
 
 ### Đồng bộ những gì
 

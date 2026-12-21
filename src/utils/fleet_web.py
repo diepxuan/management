@@ -463,9 +463,15 @@ class Store:
                         raise ConnectionError("không nhận được hello")
                     if peer_id == self.self_id:
                         # Seed trỏ về chính máy. Origin công khai có thể có
-                        # connector khác (failover) nên vẫn thử lại; seed LAN
-                        # trỏ về chính mình thì bỏ hẳn.
+                        # connector khác (failover) nên vẫn thử lại, trừ khi
+                        # origin chỉ do chính node này quảng bá.
                         if seed.startswith("ws://") or seed.startswith("wss://"):
+                            if self._is_own_origin(seed):
+                                log.info(
+                                    "fleet: origin %s chỉ do máy này phục vụ, bỏ dial", seed
+                                )
+                                self.known_seeds.discard(seed)
+                                return
                             raise ConnectionError("seed trỏ về chính máy này")
                         log.info("fleet: seed %s là chính máy này, bỏ qua", seed)
                         return
@@ -564,6 +570,12 @@ class Store:
         except OSError as e:
             log.warning("fleet: discovery LAN không mở được cổng: %s", e)
             self.discovery = None
+
+    def _is_own_origin(self, seed):
+        """Seed WebSocket là origin chỉ do chính node này quảng bá."""
+        origin = seed.split("://", 1)[1].split("/", 1)[0] if "://" in seed else seed
+        owners = self.origins.owners_of("https://" + origin)
+        return bool(owners) and owners == {self.self_id}
 
     def _origin_seeds(self):
         """Origin công khai cần dial (bỏ origin chỉ do chính máy phục vụ)."""

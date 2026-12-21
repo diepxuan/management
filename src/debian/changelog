@@ -1,3 +1,15 @@
+diepxuan (5.8.13+ppa~1) noble; urgency=medium
+
+  * fix(fleet): stop dialing an origin that only this node advertises.
+    - The node learns its own public origin from requests and then dials
+      wss://<origin>/agent, reaching itself through the tunnel and logging
+      a node_id collision every cycle. Drop such a seed and remove it from
+      known_seeds; keep retrying when another node also advertises the
+      same origin (connector failover).
+    - Add OriginStore.owners_of().
+
+ -- Bot <bot@diepxuan.corp>  Mon, 21 Dec 2026 10:30:00 +0700
+
 diepxuan (5.8.12+ppa~1) noble; urgency=medium
 
   * feat(fleet): remove /etc/ductnd/fleet.conf, learn public origins from
