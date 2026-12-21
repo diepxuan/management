@@ -514,6 +514,14 @@ class TestSeedsAndDiscovery(unittest.TestCase):
         seeds = self.store._origin_seeds()
         self.assertNotIn("wss://fleet.example.vn/agent", seeds)
 
+    def test_is_own_origin(self):
+        self.store.origins.record("https://self.example.vn", "self-node")
+        self.assertTrue(self.store._is_own_origin("wss://self.example.vn/agent"))
+        self.store.origins.record("https://shared.example.vn", "self-node")
+        self.store.origins.record("https://shared.example.vn", "other-node")
+        self.assertFalse(self.store._is_own_origin("wss://shared.example.vn/agent"))
+        self.assertFalse(self.store._is_own_origin("wss://unknown.example.vn/agent"))
+
     def test_origin_do_node_khac_phuc_vu_thi_dial(self):
         self.store.origins.record("https://fleet.example.vn", "other-node")
         seeds = self.store._origin_seeds()

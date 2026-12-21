@@ -128,6 +128,21 @@ tính năng chưa port → salvage sang Python rồi xoá. Xem
 
 ---
 
+## Version 5.8.13 Working Baseline
+
+**Version:** `5.8.13+ppa~1`
+**Branch:** `fix/fleet-origin-self-dial`
+**Scope:** Không tự dial origin chỉ do chính node quảng bá.
+
+### ✅ Task 5.8.13-001: Bỏ self-dial origin
+
+- **Status:** ✅ COMPLETED
+- **Validation:** unittest fleet (web + origins) 74 test; toàn bộ suite cần chạy lại.
+- **Rule:** origin chỉ có owner là chính node → bỏ dial + xoá `known_seeds`; có owner khác → vẫn thử (failover).
+- **Docs:** `docs/FLEET-DASHBOARD.md` mục origin.
+
+---
+
 ## Version 5.8.12 Working Baseline
 
 **Version:** `5.8.12+ppa~1`

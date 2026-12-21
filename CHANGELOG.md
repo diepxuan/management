@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.8.13 - 2026-12-21
+
+### Fixed
+
+- **Tự dial origin của chính mình gây log nhiễu.** Node học origin từ request
+  của chính nó (`https://fleet.diepxuan.io.vn`) rồi dial lại
+  `wss://fleet.diepxuan.io.vn/agent`; qua tunnel nó gặp chính mình, mỗi chu
+  kỳ lại log "trùng node_id". Nay origin chỉ do chính node quảng bá bị bỏ
+  khỏi dial và khỏi `known_seeds`; origin có node khác cùng quảng bá vẫn
+  được thử lại (failover connector).
+- `fleet_origins.OriginStore.owners_of()` trả tập node quảng bá một origin.
+
 ## 5.8.12 - 2026-12-21
 
 ### Changed

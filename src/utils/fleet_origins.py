@@ -307,6 +307,11 @@ class OriginStore:
                 ordered.append(url)
         return ordered
 
+    def owners_of(self, origin):
+        """Tập node_id đã quảng bá origin này."""
+        origin = normalize_origin(origin)
+        return {e["node_id"] for e in self.entries if e["url"] == origin}
+
     def urls_for_dial(self, self_node_id):
         """Origin cần dial: bootstrap + origin của node khác.
 
