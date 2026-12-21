@@ -29,9 +29,8 @@ _STATIC = {}
 _SEQ = 0
 
 NODE_ID_PATH = "/etc/ductnd/node.id"
-FLEET_CONF_PATH = "/etc/ductnd/fleet.conf"
 
-# Dịch vụ mặc định đáng theo dõi. Có thể mở rộng qua fleet.conf.
+# Dịch vụ mặc định đáng theo dõi (cố định, không cấu hình qua file).
 DEFAULT_SERVICES = ("ductnd", "ssh", "cron")
 
 # Mount point mặc định. Mount không tồn tại thì bỏ qua, không báo lỗi.
@@ -495,59 +494,26 @@ def collect():
     return snap
 
 
+# Cấu hình fleet cố định trong code — không đọc file, không cần cấu hình tay.
+FLEET_CONFIG = {
+    "enabled": "true",
+    "listen": "0.0.0.0",
+    "port": "8787",
+    "interval": "3",
+    "tls_verify": "true",
+    "hop_limit": "3",
+    "discovery": "true",
+    "discovery_port": "8790",
+}
+
+
 def read_config():
-    """Đọc /etc/ductnd/fleet.conf. Không có file thì dùng mặc định an toàn.
+    """Trả cấu hình fleet cố định (không còn /etc/ductnd/fleet.conf).
 
-    Mặc định bind 127.0.0.1 — không lộ ra LAN/internet khi chưa cấu hình.
+    Discovery luôn bật, bind mọi interface, TOTP secret nằm trong
+    ``fleet_auth``. Hàm vẫn giữ tên cũ để các chỗ gọi không phải đổi.
     """
-    cfg = {
-        "enabled": "true",
-        "listen": "127.0.0.1",
-        "port": "8787",
-        "token": "",
-        "agent_token": "",
-        "peers": [],
-        "gateway": "false",
-        "interval": "3",
-        "tls_verify": "true",
-        "hop_limit": "3",
-        "public_url": "",
-        "totp_secret": "",
-        "discovery": "true",
-        "discovery_port": "8790",
-        "gateway_url": "",
-    }
-
-    # Cho phép đổi đường dẫn config qua env — dùng cho test và cho nhiều
-    # instance trên cùng một máy.
-    path = os.environ.get("DUCTN_FLEET_CONF") or FLEET_CONF_PATH
-
-    try:
-        import configparser
-
-        cp = configparser.ConfigParser()
-        if cp.read(path) and cp.has_section("fleet"):
-            s = cp["fleet"]
-            for key in (
-                "enabled", "listen", "port", "token", "agent_token",
-                "gateway", "interval", "tls_verify", "hop_limit",
-                "public_url", "totp_secret", "discovery", "discovery_port",
-                "gateway_url",
-            ):
-                if key in s:
-                    cfg[key] = s[key].strip()
-            if "peers" in s:
-                cfg["peers"] = [
-                    p.strip() for p in s["peers"].replace("\n", ",").split(",") if p.strip()
-                ]
-            if "services" in s:
-                cfg["services"] = [
-                    p.strip() for p in s["services"].replace("\n", ",").split(",") if p.strip()
-                ]
-    except Exception:
-        pass
-
-    return cfg
+    return dict(FLEET_CONFIG)
 
 
 def _is_loopback(host):

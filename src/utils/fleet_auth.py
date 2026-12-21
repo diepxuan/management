@@ -2,12 +2,17 @@
 """Xác thực cho fleet dashboard: TOTP + session cookie.
 
 Chỉ dùng thư viện chuẩn (hmac/hashlib/base64/struct/urllib) để chạy được trên
-mọi bản Python mà package hỗ trợ. Không lưu state: mọi thứ kiểm được từ
-``totp_secret`` trong /etc/ductnd/fleet.conf, nên nhiều replica cùng cấu hình
-đều xác thực được cookie/OTP của nhau.
+mọi bản Python mà package hỗ trợ. Không còn file cấu hình: một secret TOTP
+chung được nhúng trong code, mọi bản cài đều dùng cùng secret nên cookie
+session, mã OTP và token gossip tự khớp nhau giữa các máy.
 
 - TOTP: RFC 6238, HMAC-SHA1, 30 giây, 6 chữ số (Google Authenticator).
 - Session: ``v1.<exp>.<hmac>`` ký bằng khoá suy ra từ totp_secret.
+- Token gossip: HMAC(secret, "fleet-agent-v1"), không cần cấu hình tay.
+
+Lưu ý bảo mật: secret nằm trong package phát hành công khai, nên đây là lớp
+ngăn truy cập tình cờ, không phải bí mật thật. Lớp bảo vệ thật là Cloudflare
+Access (hoặc một lớp auth ở edge) đặt trước dashboard.
 """
 
 import base64
@@ -25,9 +30,13 @@ SESSION_COOKIE = "fleet_session"
 SESSION_TTL = 12 * 3600
 ISSUER = "ductn fleet"
 
+# Secret dùng chung, nhúng trong code — không có fleet.conf, không sinh theo
+# máy. Mọi bản ductn dùng chung giá trị này.
+TOTP_SECRET = "GTQYEMFMBVHEHBJEGKEYY7GRQJ2ZBGX7"
+
 
 def generate_secret(length=20):
-    """Sinh secret base32 (không padding) cho Google Authenticator."""
+    """Sinh secret base32 (không padding) — dùng cho test, không dùng vận hành."""
     return base64.b32encode(os.urandom(length)).decode("ascii").rstrip("=")
 
 
@@ -108,17 +117,14 @@ def parse_cookies(header):
     return out
 
 
-def cookie_valid(cfg, headers, now=None):
+def cookie_valid(headers, now=None):
     """Có session hợp lệ trong Cookie header không."""
-    secret = (cfg.get("totp_secret") or "").strip()
-    if not secret:
-        return False
     header = headers.get("Cookie", "") if hasattr(headers, "get") else ""
     token = parse_cookies(header).get(SESSION_COOKIE)
-    return verify_session(secret, token, now=now)
+    return verify_session(TOTP_SECRET, token, now=now)
 
 
-def otpauth_uri(secret, issuer=ISSUER, account=None, digits=TOTP_DIGITS, period=TOTP_PERIOD):
+def otpauth_uri(secret=TOTP_SECRET, issuer=ISSUER, account=None, digits=TOTP_DIGITS, period=TOTP_PERIOD):
     """URI otpauth://totp/... để Google Authenticator quét mã QR."""
     account = account or (issuer.replace(" ", "-"))
     label = "%s:%s" % (quote(issuer, safe=""), quote(account, safe=""))
@@ -128,54 +134,12 @@ def otpauth_uri(secret, issuer=ISSUER, account=None, digits=TOTP_DIGITS, period=
     )
 
 
-def agent_token(cfg):
-    """Token dùng cho /agent.
-
-    Thứ tự: ``agent_token`` đặt tay -> ``token`` xem -> khoá suy từ
-    ``totp_secret`` (chung giữa các máy cùng cấu hình). Chỉ cần mọi máy có
-    cùng ``totp_secret`` là gossip tự xác thực được, không phải chép tay
-    ``agent_token`` và ``token``.
-    """
-    explicit = (cfg.get("agent_token") or "").strip()
-    if explicit:
-        return explicit
-    view = (cfg.get("token") or "").strip()
-    if view:
-        return view
-    secret = (cfg.get("totp_secret") or "").strip()
-    if secret:
-        return peer_token(secret)
-    return ""
-
-
-def peer_token(secret):
-    """Token gossip suy từ totp_secret, ổn định giữa các máy."""
+def peer_token(secret=TOTP_SECRET):
+    """Token gossip suy từ secret chung, ổn định giữa các máy."""
     key = _decode_secret(secret)
     return hmac.new(key, b"fleet-agent-v1", hashlib.sha256).hexdigest()
 
 
-def agent_tokens(cfg):
-    """Mọi token được chấp nhận cho /agent.
-
-    Giữ kỷ luật tách token: nếu đặt ``agent_token`` riêng thì ``token`` xem
-    KHÔNG được dùng cho `/agent`. Không đặt ``agent_token`` thì dùng chung
-    ``token`` như trước. Ngoài ra luôn chấp nhận token suy từ ``totp_secret``
-    dùng chung — để các máy chỉ cần cùng totp_secret là tự nối được.
-    """
-    valid = []
-    explicit = (cfg.get("agent_token") or "").strip()
-    if explicit:
-        valid.append(explicit)
-    else:
-        view = (cfg.get("token") or "").strip()
-        if view:
-            valid.append(view)
-    secret = (cfg.get("totp_secret") or "").strip()
-    if secret:
-        try:
-            derived = peer_token(secret)
-        except (ValueError, TypeError):
-            derived = ""
-        if derived and derived not in valid:
-            valid.append(derived)
-    return valid
+def agent_token():
+    """Token dùng cho /agent — luôn suy từ secret chung, không cấu hình tay."""
+    return peer_token(TOTP_SECRET)

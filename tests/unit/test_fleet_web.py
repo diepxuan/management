@@ -26,54 +26,35 @@ except ImportError:  # pragma: no cover
 
 
 @unittest.skipUnless(HAS_WS, "cần websockets>=12")
-class TestAuthorized(unittest.TestCase):
-    def _cfg(self, token=""):
-        return {"token": token, "listen": "127.0.0.1", "port": "8787"}
-
+class TestAgentAuthorized(unittest.TestCase):
     def _headers(self, **kw):
         h = Headers()
         for k, v in kw.items():
             h[k.replace("_", "-")] = v
         return h
 
-    def test_khong_dat_token_thi_cho_qua(self):
-        self.assertTrue(fleet_web._authorized(self._cfg(""), "token", "/api/view", self._headers()))
+    def test_agent_token_suy_tu_secret_chung(self):
+        from utils import fleet_auth
 
-    def test_co_token_thi_bat_buoc(self):
-        cfg = self._cfg("abc")
-        self.assertFalse(fleet_web._authorized(cfg, "token", "/api/view", self._headers()))
-        self.assertFalse(fleet_web._authorized(cfg, "token", "/api/view?token=sai", self._headers()))
-
-    def test_token_dung_trong_query(self):
-        cfg = self._cfg("abc")
-        self.assertTrue(fleet_web._authorized(cfg, "token", "/api/view?token=abc", self._headers()))
-
-    def test_token_dung_trong_bearer(self):
-        cfg = self._cfg("abc")
+        token = fleet_auth.agent_token()
         self.assertTrue(
-            fleet_web._authorized(
-                cfg, "token", "/api/view", self._headers(Authorization="Bearer abc")
-            )
+            fleet_web._agent_authorized("/agent", self._headers(Authorization="Bearer " + token))
         )
+        self.assertTrue(fleet_web._agent_authorized("/agent?token=" + token, self._headers()))
 
-    def test_token_rong_khong_khop(self):
-        cfg = self._cfg("abc")
-        self.assertFalse(fleet_web._authorized(cfg, "token", "/api/view?token=", self._headers()))
-
-    def test_agent_token_rieng(self):
-        """Token gossip tách khỏi token xem: lộ token xem không vào được /agent."""
-        cfg = {"token": "view-tok", "agent_token": "agent-tok"}
+    def test_khong_token_bi_tu_choi(self):
+        self.assertFalse(fleet_web._agent_authorized("/agent", self._headers()))
+        self.assertFalse(fleet_web._agent_authorized("/agent?token=sai", self._headers()))
         self.assertFalse(
-            fleet_web._authorized(cfg, "agent_token", "/agent?token=view-tok", self._headers())
-        )
-        self.assertTrue(
-            fleet_web._authorized(cfg, "agent_token", "/agent?token=agent-tok", self._headers())
+            fleet_web._agent_authorized("/agent", self._headers(Authorization="Bearer sai"))
         )
 
-    def test_thieu_agent_token_thi_dung_token_chung(self):
-        cfg = {"token": "chung", "agent_token": ""}
-        self.assertTrue(
-            fleet_web._authorized(cfg, "agent_token", "/agent?token=chung", self._headers())
+    def test_cookie_browser_khong_mo_agent(self):
+        from utils import fleet_auth
+
+        session = fleet_auth.make_session(fleet_auth.TOTP_SECRET)
+        self.assertFalse(
+            fleet_web._agent_authorized("/agent", self._headers(Cookie="fleet_session=" + session))
         )
 
 
@@ -88,7 +69,7 @@ class TestStore(unittest.TestCase):
         os.environ.pop("DUCTN_NODE_ID", None)
 
     def _cfg(self, **kw):
-        cfg = {"listen": "127.0.0.1", "port": "8787", "token": "", "peers": [], "interval": "3"}
+        cfg = {"listen": "0.0.0.0", "port": "8787", "interval": "3"}
         cfg.update(kw)
         return cfg
 
@@ -147,14 +128,12 @@ class TestPage(unittest.TestCase):
 
 @unittest.skipUnless(HAS_WS, "cần websockets>=12")
 class TestBindGuard(unittest.TestCase):
-    def test_tu_choi_bind_ra_ngoai_khi_chua_co_token(self):
-        cfg = {"listen": "0.0.0.0", "port": "8787", "token": "", "peers": []}
-        with self.assertRaises(RuntimeError):
-            fleet_web.run(cfg)
+    def test_luon_bind_moi_interface(self):
+        self.assertEqual(fleet_web._effective_listen({"listen": "127.0.0.1"}), "0.0.0.0")
 
-    def test_cho_phep_bind_loopback_khong_token(self):
-        """Không được raise ở bước kiểm tra; dừng ngay sau đó để không mở cổng."""
-        cfg = {"listen": "127.0.0.1", "port": "8787", "token": "", "peers": []}
+    def test_run_khong_raise_voi_cau_hinh_mac_dinh(self):
+        """Không còn token: run() vẫn phải bind được, chỉ dừng sau đó."""
+        cfg = {"listen": "127.0.0.1", "port": "8787"}
         with patch.object(fleet_web, "_run_server", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 fleet_web.run(cfg)
@@ -162,22 +141,7 @@ class TestBindGuard(unittest.TestCase):
 
 @unittest.skipUnless(HAS_WS, "cần websockets>=12")
 class TestServiceHook(unittest.TestCase):
-    """Dashboard phải là phụ: tắt được, và không làm chết daemon."""
-
-    def test_tat_qua_config_thi_khong_mo_cong(self):
-        from utils import service
-
-        with patch.object(fleet_snapshot, "read_config", return_value={"enabled": "false"}):
-            with patch("threading.Thread") as th:
-                service._start_fleet_web()
-                th.assert_not_called()
-
-    def test_loi_khi_khoi_dong_khong_lam_chet_service(self):
-        from utils import service
-
-        with patch.object(fleet_snapshot, "read_config", side_effect=RuntimeError("boom")):
-            # Không được raise ra ngoài
-            service._start_fleet_web()
+    """Dashboard phải là phụ: không làm chết daemon."""
 
     def test_bat_mac_dinh_thi_co_mo(self):
         from utils import service
@@ -187,13 +151,19 @@ class TestServiceHook(unittest.TestCase):
             service._start_fleet_web()
             th.assert_called_once()
 
+    def test_loi_khi_khoi_dong_khong_lam_chet_service(self):
+        from utils import service
+
+        with patch.object(fleet_snapshot, "read_config", side_effect=RuntimeError("boom")):
+            service._start_fleet_web()
+
 
 @unittest.skipUnless(HAS_WS, "cần websockets>=12")
 class TestGossipMerge(unittest.TestCase):
     def setUp(self):
         fleet_snapshot._STATIC.clear()
         os.environ["DUCTN_NODE_ID"] = "self-node"
-        self.store = fleet_web.Store({"interval": "3", "hop_limit": "3", "peers": []})
+        self.store = fleet_web.Store({"interval": "3", "hop_limit": "3"})
 
     def tearDown(self):
         fleet_snapshot._STATIC.clear()
@@ -220,67 +190,27 @@ class TestGossipMerge(unittest.TestCase):
         v = self.store.view()
         self.assertEqual(v["gateway"], "self-node")
         self.assertEqual(v["peers"], [])
+        self.assertIn("origins", v)
         self.assertIn("peers_configured", v)
 
 
 class TestFleetUrl(unittest.TestCase):
-    """fleet:url phải in ra URL mở được bằng trình duyệt."""
+    """fleet:url in URL công khai đã học; chưa học thì localhost."""
 
     def setUp(self):
         from utils import fleet_serve
         self.build = fleet_serve.build_url
 
-    def test_dung_public_url_khi_co(self):
-        u = self.build({"public_url": "https://fleet.diepxuan.io.vn", "token": "t1"})
-        self.assertEqual(u, "https://fleet.diepxuan.io.vn?token=t1")
+    def test_dung_origin_da_hoc(self):
+        self.assertEqual(self.build(["https://fleet.diepxuan.io.vn"]), "https://fleet.diepxuan.io.vn")
 
-    def test_bo_dau_gach_cheo_cuoi(self):
-        u = self.build({"public_url": "https://fleet.diepxuan.io.vn/", "token": "t1"})
-        self.assertEqual(u, "https://fleet.diepxuan.io.vn?token=t1")
+    def test_khong_co_origin_thi_localhost(self):
+        self.assertEqual(self.build([]), "http://127.0.0.1:8787")
 
-    def test_khong_co_public_url_thi_dung_listen_va_port(self):
-        u = self.build({"listen": "127.0.0.1", "port": "8787", "token": ""})
-        self.assertEqual(u, "http://127.0.0.1:8787")
-
-    def test_bind_0_0_0_0_khong_go_vao_duoc_trinh_duyet(self):
-        u = self.build({"listen": "0.0.0.0", "port": "9000", "token": ""})
-        self.assertEqual(u, "http://127.0.0.1:9000")
-
-    def test_no_token_khi_chua_dat(self):
-        u = self.build({"public_url": "https://x.vn", "token": ""})
-        self.assertEqual(u, "https://x.vn")
-
-    def test_no_token_khi_yeu_cau(self):
-        u = self.build({"public_url": "https://x.vn", "token": "abc"}, with_token=False)
-        self.assertEqual(u, "https://x.vn")
-
-    def test_token_duoc_ma_hoa(self):
-        u = self.build({"public_url": "https://x.vn", "token": "a b&c"})
-        self.assertNotIn(" ", u)
-        self.assertIn("token=a%20b%26c", u)
-
-    def test_public_url_da_co_san_query(self):
-        u = self.build({"public_url": "https://x.vn/p?k=1", "token": "t"})
-        self.assertEqual(u, "https://x.vn/p?k=1&token=t")
-
-    def test_read_config_doc_public_url(self):
-        import tempfile
-        from utils import fleet_snapshot
-        with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False) as f:
-            f.write("[fleet]\npublic_url = https://fleet.diepxuan.io.vn\ntoken = abc\n")
-            path = f.name
-        old = os.environ.get("DUCTN_FLEET_CONF")
-        os.environ["DUCTN_FLEET_CONF"] = path
-        try:
-            cfg = fleet_snapshot.read_config()
-            self.assertEqual(cfg["public_url"], "https://fleet.diepxuan.io.vn")
-            self.assertEqual(self.build(cfg), "https://fleet.diepxuan.io.vn?token=abc")
-        finally:
-            if old is None:
-                os.environ.pop("DUCTN_FLEET_CONF", None)
-            else:
-                os.environ["DUCTN_FLEET_CONF"] = old
-            os.unlink(path)
+    def test_bootstrap_luon_co(self):
+        from utils import fleet_origins
+        urls = fleet_origins.OriginStore("").urls()
+        self.assertEqual(urls[0], "https://fleet.diepxuan.io.vn")
 
 
 @unittest.skipUnless(HAS_WS, "cần websockets>=12")
@@ -290,7 +220,7 @@ class TestViewGuests(unittest.TestCase):
     def setUp(self):
         fleet_snapshot._STATIC.clear()
         os.environ["DUCTN_NODE_ID"] = "self"
-        self.store = fleet_web.Store({"interval": "3", "hop_limit": "3", "peers": []})
+        self.store = fleet_web.Store({"interval": "3", "hop_limit": "3"})
 
     def tearDown(self):
         fleet_snapshot._STATIC.clear()
@@ -361,7 +291,7 @@ class TestGossipLinks(unittest.TestCase):
     def setUp(self):
         fleet_snapshot._STATIC.clear()
         os.environ["DUCTN_NODE_ID"] = "aaa"
-        self.store = fleet_web.Store({"interval": "3", "hop_limit": "3", "peers": []})
+        self.store = fleet_web.Store({"interval": "3", "hop_limit": "3"})
 
     def tearDown(self):
         fleet_snapshot._STATIC.clear()
@@ -409,7 +339,7 @@ class TestGossipForward(unittest.TestCase):
     def setUp(self):
         fleet_snapshot._STATIC.clear()
         os.environ["DUCTN_NODE_ID"] = "self"
-        self.store = fleet_web.Store({"interval": "3", "hop_limit": "3", "peers": []})
+        self.store = fleet_web.Store({"interval": "3", "hop_limit": "3"})
 
     def tearDown(self):
         fleet_snapshot._STATIC.clear()
@@ -472,14 +402,7 @@ class TestLoginAndCookie(unittest.TestCase):
     def setUp(self):
         from utils import fleet_auth
         self.auth = fleet_auth
-        self.secret = fleet_auth.generate_secret()
-        self.cfg = {
-            "token": "view-tok",
-            "agent_token": "agent-tok",
-            "totp_secret": self.secret,
-            "listen": "127.0.0.1",
-            "port": "8787",
-        }
+        self.secret = fleet_auth.TOTP_SECRET
 
     def _headers(self, **kw):
         h = Headers()
@@ -491,74 +414,42 @@ class TestLoginAndCookie(unittest.TestCase):
         return self.auth.totp_code(self.secret)
 
     def test_login_page_when_no_cookie(self):
-        r = fleet_web._login_response(self.cfg, {}, "GET")
+        r = fleet_web._login_response({}, "GET")
         self.assertEqual(r.status_code, 200)
         self.assertIn(b"Google Authenticator", r.body)
         self.assertNotIn(b"token=", r.body)
 
     def test_login_with_valid_code_sets_cookie(self):
-        r = fleet_web._login_response(self.cfg, {"code": [self._code()]}, "GET")
+        r = fleet_web._login_response({"code": [self._code()]}, "GET")
         self.assertEqual(r.status_code, 302)
         cookie = r.headers.get("Set-Cookie", "")
         self.assertIn("fleet_session=v1.", cookie)
         self.assertIn("HttpOnly", cookie)
 
     def test_login_with_wrong_code_rejected(self):
-        r = fleet_web._login_response(self.cfg, {"code": ["000000"]}, "GET")
+        r = fleet_web._login_response({"code": ["000000"]}, "GET")
         self.assertEqual(r.status_code, 401)
         self.assertEqual(r.headers.get("Set-Cookie"), None)
 
-    def test_login_without_secret_configured(self):
-        cfg = {"token": "x", "totp_secret": ""}
-        r = fleet_web._login_response(cfg, {"code": ["123456"]}, "GET")
-        self.assertEqual(r.status_code, 200)
-        self.assertIn("Chưa cấu hình OTP", r.body.decode())
-
-    def test_view_token_still_works_without_cookie(self):
-        """URL kèm token vẫn vào thẳng — đúng như yêu cầu."""
-        self.assertTrue(
-            fleet_web._view_authorized(self.cfg, "/api/view?token=view-tok", self._headers())
-        )
-
-    def test_view_without_token_or_cookie_denied(self):
-        self.assertFalse(fleet_web._view_authorized(self.cfg, "/api/view", self._headers()))
-        # token sai thì không được đi đường cookie
+    def test_view_khong_co_cookie_bi_tu_choi_ke_ca_token_url(self):
+        self.assertFalse(fleet_web._view_authorized(self._headers()))
         self.assertFalse(
-            fleet_web._view_authorized(self.cfg, "/api/view?token=sai", self._headers())
+            fleet_web._view_authorized(self._headers(Authorization="Bearer x"))
         )
 
     def test_view_with_valid_cookie_allowed(self):
         session = self.auth.make_session(self.secret)
         h = self._headers(Cookie="fleet_session=" + session)
-        self.assertTrue(fleet_web._view_authorized(self.cfg, "/api/view", h))
+        self.assertTrue(fleet_web._view_authorized(h))
 
     def test_view_with_forged_cookie_denied(self):
         h = self._headers(Cookie="fleet_session=v1.9999999999.deadbeef")
-        self.assertFalse(fleet_web._view_authorized(self.cfg, "/api/view", h))
+        self.assertFalse(fleet_web._view_authorized(h))
 
-    def test_khong_dat_token_lan_secret_giu_hanh_vi_mo(self):
-        cfg = {"token": "", "totp_secret": ""}
-        self.assertTrue(fleet_web._view_authorized(cfg, "/api/view", self._headers()))
-
-    def test_dat_secret_ma_bo_trong_token_van_bat_otp(self):
-        """Có totp_secret thì không token vẫn phải qua cookie OTP."""
-        cfg = {"token": "", "totp_secret": self.secret}
-        self.assertFalse(fleet_web._view_authorized(cfg, "/api/view", self._headers()))
-        session = self.auth.make_session(self.secret)
-        self.assertTrue(
-            fleet_web._view_authorized(
-                cfg, "/api/view", self._headers(Cookie="fleet_session=" + session)
-            )
-        )
-
-    def test_agent_endpoint_ignores_browser_cookie(self):
-        """Cookie browser không được mở /agent; /agent chỉ nhận agent_token."""
-        session = self.auth.make_session(self.secret)
+    def test_cookie_secret_khac_bi_tu_choi(self):
+        session = self.auth.make_session(self.auth.generate_secret())
         h = self._headers(Cookie="fleet_session=" + session)
-        self.assertFalse(fleet_web._authorized(self.cfg, "agent_token", "/agent", h))
-        self.assertTrue(
-            fleet_web._authorized(self.cfg, "agent_token", "/agent?token=agent-tok", h)
-        )
+        self.assertFalse(fleet_web._view_authorized(h))
 
 
 @unittest.skipUnless(HAS_WS, "cần websockets>=12")
@@ -566,14 +457,15 @@ class TestSeedsAndDiscovery(unittest.TestCase):
     def setUp(self):
         fleet_snapshot._STATIC.clear()
         os.environ["DUCTN_NODE_ID"] = "self-node"
-        self.store = fleet_web.Store({
-            "interval": "3", "hop_limit": "3", "peers": ["10.0.0.1:8787"],
-            "discovery": "true", "discovery_port": "8790",
-        })
+        os.environ["DUCTN_FLEET_STATE_PATH"] = os.path.join(
+            __import__("tempfile").mkdtemp(), "origins.json"
+        )
+        self.store = fleet_web.Store({"interval": "3", "hop_limit": "3"})
 
     def tearDown(self):
         fleet_snapshot._STATIC.clear()
         os.environ.pop("DUCTN_NODE_ID", None)
+        os.environ.pop("DUCTN_FLEET_STATE_PATH", None)
 
     def test_add_seed_tu_discovery(self):
         self.store.add_seed("10.0.0.9:8787")
@@ -593,85 +485,53 @@ class TestSeedsAndDiscovery(unittest.TestCase):
 
         asyncio.run(go())
 
-    def test_seeds_gop_tinh_va_discovery(self):
+    def test_seeds_gop_discovery_va_origin(self):
         self.store.add_seed("10.0.0.9:8787")
+        self.store.add_seed("wss://g.example/agent")
         seeds = self.store._seeds()
-        self.assertIn("10.0.0.1:8787", seeds)
         self.assertIn("10.0.0.9:8787", seeds)
+        self.assertIn("wss://g.example/agent", seeds)
 
-    def test_gateway_seed_suy_tu_public_url(self):
-        store = fleet_web.Store({
-            "peers": [], "public_url": "https://fleet.diepxuan.io.vn",
-            "gateway": "false",
+    def test_hoc_origin_tu_request_loopback(self):
+        headers = Headers()
+        headers["Host"] = "fleet.example.vn"
+        headers["X-Forwarded-Proto"] = "https"
+        self.assertTrue(self.store.record_origin(headers, "127.0.0.1"))
+        self.assertIn("https://fleet.example.vn", self.store.origins.urls())
+
+    def test_khong_hoc_origin_tu_request_lan(self):
+        headers = Headers()
+        headers["Host"] = "fleet.example.vn"
+        self.assertFalse(self.store.record_origin(headers, "10.0.0.5"))
+        self.assertNotIn("https://fleet.example.vn", self.store.origins.urls())
+
+    def test_origin_bootstrap_duoc_dial(self):
+        seeds = self.store._origin_seeds()
+        self.assertIn("wss://fleet.diepxuan.io.vn/agent", seeds)
+
+    def test_origin_chi_do_chinh_minh_phuc_vu_thi_khong_tu_dial(self):
+        self.store.origins.record("https://fleet.example.vn", "self-node")
+        seeds = self.store._origin_seeds()
+        self.assertNotIn("wss://fleet.example.vn/agent", seeds)
+
+    def test_origin_do_node_khac_phuc_vu_thi_dial(self):
+        self.store.origins.record("https://fleet.example.vn", "other-node")
+        seeds = self.store._origin_seeds()
+        self.assertIn("wss://fleet.example.vn/agent", seeds)
+
+    def test_origin_gossip_gop_va_forward(self):
+        import asyncio
+
+        sender, other = FakeWS(), FakeWS()
+        self.store.register_peer("p1", sender, "inbound")
+        self.store.register_peer("p2", other, "inbound")
+        msg = json.dumps({
+            "type": "origins", "hop": 0,
+            "origins": [{"url": "https://g2.example.vn", "node_id": "n2",
+                         "ts": __import__("time").time()}],
         })
-        self.assertEqual(store._gateway_seed(), "wss://fleet.diepxuan.io.vn/agent")
-
-    def test_gateway_host_khong_tu_goi_vao_minh(self):
-        store = fleet_web.Store({
-            "peers": [], "public_url": "https://fleet.diepxuan.io.vn",
-            "gateway": "true",
-        })
-        self.assertEqual(store._gateway_seed(), "")
-
-    def test_gateway_url_dat_tay(self):
-        store = fleet_web.Store({"peers": [], "gateway_url": "wss://g.example/agent"})
-        self.assertEqual(store._gateway_seed(), "wss://g.example/agent")
-
-    def test_gateway_url_khong_co_scheme(self):
-        store = fleet_web.Store({"peers": [], "gateway_url": "fleet.diepxuan.io.vn"})
-        self.assertEqual(store._gateway_seed(), "wss://fleet.diepxuan.io.vn/agent")
-
-    def test_effective_listen_mo_ra_khi_co_discovery_va_token(self):
-        self.assertEqual(
-            fleet_web._effective_listen({"listen": "127.0.0.1", "token": "t", "discovery": "true"}),
-            "0.0.0.0",
-        )
-
-    def test_effective_listen_giu_loopback_khi_chua_co_token(self):
-        self.assertEqual(
-            fleet_web._effective_listen({"listen": "127.0.0.1", "token": "", "discovery": "true"}),
-            "127.0.0.1",
-        )
-
-    def test_effective_listen_tat_discovery(self):
-        self.assertEqual(
-            fleet_web._effective_listen({"listen": "127.0.0.1", "token": "t", "discovery": "false"}),
-            "127.0.0.1",
-        )
-
-
-@unittest.skipUnless(HAS_WS, "cần websockets>=12")
-class TestAgentDerivedToken(unittest.TestCase):
-    def setUp(self):
-        from utils import fleet_auth
-        self.auth = fleet_auth
-        self.secret = fleet_auth.generate_secret()
-
-    def _headers(self, **kw):
-        h = Headers()
-        for k, v in kw.items():
-            h[k.replace("_", "-")] = v
-        return h
-
-    def test_may_chi_co_totp_secret_van_nhan_agent_token_suy_ra(self):
-        """Hai máy cùng totp_secret tự xác thực /agent được mà không cần chép agent_token."""
-        cfg = {"token": "", "agent_token": "", "totp_secret": self.secret}
-        derived = self.auth.peer_token(self.secret)
-        self.assertTrue(
-            fleet_web._authorized(cfg, "agent_token", "/agent", self._headers(Authorization="Bearer " + derived))
-        )
-
-    def test_token_suy_ra_khong_dung_cho_browser(self):
-        cfg = {"token": "view", "agent_token": "agent", "totp_secret": self.secret}
-        derived = self.auth.peer_token(self.secret)
-        self.assertFalse(
-            fleet_web._view_authorized(cfg, "/api/view?token=" + derived, self._headers())
-        )
-
-    def test_totp_secret_sai_thi_token_suy_ra_khac(self):
-        other = self.auth.generate_secret()
-        cfg = {"token": "", "agent_token": "", "totp_secret": other}
-        derived = self.auth.peer_token(self.secret)
-        self.assertFalse(
-            fleet_web._authorized(cfg, "agent_token", "/agent", self._headers(Authorization="Bearer " + derived))
-        )
+        asyncio.run(self.store.handle_agent_message(msg, sender))
+        self.assertIn("https://g2.example.vn", self.store.origins.urls())
+        got = other.payloads("origins")
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["hop"], 1)

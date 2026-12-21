@@ -64,9 +64,10 @@ class TestSession(unittest.TestCase):
         token = fleet_auth.make_session(a, now=1000)
         self.assertFalse(fleet_auth.verify_session(b, token, now=1001))
 
-    def test_cookie_valid_only_with_secret(self):
-        cfg = {"totp_secret": ""}
-        self.assertFalse(fleet_auth.cookie_valid(cfg, {}))
+    def test_cookie_valid_can_session(self):
+        token = fleet_auth.make_session(fleet_auth.TOTP_SECRET)
+        self.assertTrue(fleet_auth.cookie_valid({"Cookie": "fleet_session=" + token}))
+        self.assertFalse(fleet_auth.cookie_valid({}))
 
     def test_parse_cookies(self):
         self.assertEqual(
@@ -95,28 +96,20 @@ if __name__ == "__main__":
 
 
 class TestAgentToken(unittest.TestCase):
-    def test_agent_token_uutien_explicit(self):
-        cfg = {"agent_token": "a", "token": "t", "totp_secret": "JBSWY3DPEHPK3PXP"}
-        self.assertEqual(fleet_auth.agent_token(cfg), "a")
-
-    def test_agent_token_dung_token_khi_khong_co_agent_token(self):
-        cfg = {"agent_token": "", "token": "t", "totp_secret": "JBSWY3DPEHPK3PXP"}
-        self.assertEqual(fleet_auth.agent_token(cfg), "t")
-
-    def test_agent_token_suy_tu_totp_secret(self):
-        cfg = {"agent_token": "", "token": "", "totp_secret": "JBSWY3DPEHPK3PXP"}
+    def test_agent_token_suy_tu_secret_chung(self):
         self.assertEqual(
-            fleet_auth.agent_token(cfg),
-            fleet_auth.peer_token("JBSWY3DPEHPK3PXP"),
+            fleet_auth.agent_token(),
+            fleet_auth.peer_token(fleet_auth.TOTP_SECRET),
         )
-
-    def test_agent_tokens_giu_ky_luat_tach_token(self):
-        cfg = {"agent_token": "a", "token": "t", "totp_secret": "JBSWY3DPEHPK3PXP"}
-        tokens = fleet_auth.agent_tokens(cfg)
-        self.assertIn("a", tokens)
-        self.assertNotIn("t", tokens)
-        self.assertIn(fleet_auth.peer_token("JBSWY3DPEHPK3PXP"), tokens)
 
     def test_peer_token_on_dinh_giua_cac_may(self):
         secret = fleet_auth.generate_secret()
         self.assertEqual(fleet_auth.peer_token(secret), fleet_auth.peer_token(secret.upper()))
+
+    def test_secret_hardcode_dung_chung(self):
+        """Secret TOTP nhúng trong code, mọi bản cài dùng chung."""
+        self.assertEqual(fleet_auth.TOTP_SECRET, "GTQYEMFMBVHEHBJEGKEYY7GRQJ2ZBGX7")
+        self.assertEqual(
+            fleet_auth.otpauth_uri().split("secret=")[1].split("&")[0],
+            fleet_auth.TOTP_SECRET,
+        )

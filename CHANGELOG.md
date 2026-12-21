@@ -1,5 +1,38 @@
 # Changelog
 
+## 5.8.12 - 2026-12-21
+
+### Changed
+
+- **Bỏ hẳn `/etc/ductnd/fleet.conf`.** Mọi thứ cố định trong code:
+  bind `0.0.0.0:8787`, discovery LAN luôn bật (UDP 8790, broadcast +
+  multicast `239.255.77.87`), interval 3s, hop 3, TLS verify bật.
+  File cũ nếu còn bị bỏ qua và có thể xoá; không cần `DUCTN_FLEET_CONF`.
+- **TOTP thay cho `token`/`agent_token`.** Browser chỉ đăng nhập bằng mã
+  6 số → cookie `fleet_session`; bỏ `?token=...` và `Authorization: Bearer`
+  trên endpoint view. `/agent` xác thực bằng token suy từ secret chung,
+  không cần cấu hình tay.
+- **`totp_secret` cố định trong code** (`fleet_auth.TOTP_SECRET`), dùng
+  chung mọi bản cài; `fleet:totp:init` bỏ, `fleet:qr` in QR cho secret đó.
+  Lưu ý: repo/PPA public nên secret là công khai — đây là lớp ngăn truy cập
+  tình cờ, lớp bảo vệ thật là Cloudflare Access.
+- **`public_url` tự học nhiều domain.** Origin suy từ Host header của
+  request đi qua Cloudflare Tunnel (chỉ tin request đến từ loopback), lưu
+  state `/var/lib/ductnd/fleet-origins.json`, lan qua gossip, bootstrap
+  `https://fleet.diepxuan.io.vn`; `fleet:url --all` in tất cả origin.
+- `fleet:url` không còn token và không còn đọc `public_url`/`listen`.
+
+### Added
+
+- `fleet_origins.py`: chuẩn hoá Host, state origin, gộp gossip, seed
+  `wss://<host>/agent`; bỏ qua origin chỉ do chính node phục vụ nhưng vẫn
+  dial origin có nhiều connector (failover).
+
+### Tests
+
+- 485 test; thêm test origin học từ Host, từ chối request LAN, state file,
+  gossip forward, bootstrap.
+
 ## 5.8.11 - 2026-12-19
 
 ### Added

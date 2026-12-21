@@ -8,8 +8,9 @@ Ranh giới bảo mật: module này KHÔNG import bất cứ thứ gì từ t�
 (``registry``, ``system``, ``vm``, ...). Nó chỉ đọc snapshot đã thu thập sẵn.
 Không có đường nào từ HTTP tới subprocess.
 
-Gossip: mỗi agent giữ kết nối outbound tới các seed trong ``peers``, tới
-peer tìm thấy qua discovery LAN, và tới gateway công khai (``gateway_url``).
+Gossip: mỗi agent giữ kết nối outbound tới các peer tìm thấy qua discovery
+LAN, tới các origin công khai đã học (Host header của request đi qua
+Cloudflare Tunnel, đồng bộ qua gossip), và tới origin bootstrap cố định.
 Khi nhận snapshot mới hơn, nó lưu rồi forward cho các kết nối khác (hop ≤
 giới hạn). Nhờ vậy một agent bất kỳ có view đủ của cả fleet, kể cả khi các
 máy nằm ở nhiều mạng khác nhau — chỉ cần mỗi máy gọi ra được ít nhất một
@@ -19,14 +20,17 @@ Chỉ dùng kết nối OUTBOUND. Máy sau NAT (LAN) vẫn tham gia được mà
 mở cổng: nó gọi ra VPS/gateway, và phía kia trả lời ngược lại trên chính
 kết nối đó.
 
-Xác thực browser: có token trong URL/Bearer thì vào thẳng; không có thì phải
-nhập mã TOTP 6 số (Google Authenticator) để đổi lấy cookie session. Cookie
-và TOTP đều kiểm được stateless từ ``totp_secret`` nên mọi replica cùng cấu
-hình đều xác thực được nhau.
+Xác thực browser: chỉ có mã TOTP 6 số (Google Authenticator) để đổi lấy
+cookie session; không còn token URL/Bearer. Cookie, TOTP và token gossip đều
+suy từ secret chung nhúng trong ``fleet_auth``, nên mọi replica xác thực được
+nhau mà không cần file cấu hình.
+
+Không còn ``/etc/ductnd/fleet.conf``: bind cố định 0.0.0.0:8787, discovery
+luôn bật, origin công khai tự học. Đây là lớp ngăn truy cập tình cờ; lớp bảo
+vệ thật là Cloudflare Access đặt trước dashboard.
 """
 
 import asyncio
-import hashlib
 import hmac
 import json
 import logging
@@ -34,7 +38,7 @@ import os
 import ssl as _ssl
 import sys
 import time
-from urllib.parse import parse_qs, quote
+from urllib.parse import parse_qs
 
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
@@ -43,6 +47,7 @@ from websockets.http11 import Response
 
 from . import fleet_auth
 from . import fleet_discovery
+from . import fleet_origins
 from . import fleet_snapshot
 
 log = logging.getLogger(__name__)
@@ -166,6 +171,8 @@ class Store:
         self.known_seeds = set()      # seed tĩnh + gateway + peer discovery
         self.seed_tasks = {}          # seed -> asyncio.Task đang dial
         self.discovery = None
+        self.origins = fleet_origins.OriginStore()
+        self.origins_changed = False
         self.self_id = fleet_snapshot._node_id()
         try:
             self.interval = max(1, int(cfg.get("interval", "3")))
@@ -246,7 +253,8 @@ class Store:
             "gateway": self.self_id,
             "count": len(nodes),
             "peers": sorted(self.peers.keys()),
-            "peers_configured": self.cfg.get("peers", []),
+            "peers_configured": self.origins.urls(),
+            "origins": self.origins.urls(),
             "seeds": sorted(self.known_seeds),
             "uptime": int(now - self.started),
             "protocol": PROTOCOL,
@@ -255,6 +263,20 @@ class Store:
         }
 
     # ---------------- vòng đời ----------------
+
+    def _origins_due(self):
+        return time.time() - getattr(self, "_origins_sent", 0) > 30
+
+    def record_origin(self, headers, remote):
+        """Học origin công khai từ request thật (chỉ request từ loopback)."""
+        url = fleet_origins.origin_from_request(headers, remote)
+        if not url:
+            return False
+        if self.origins.record(url, self.self_id):
+            self.origins_changed = True
+            self._add_origin_seeds()
+            return True
+        return False
 
     async def refresh(self):
         # collect() gọi subprocess (systemctl, zpool, dpkg-query) nên phải
@@ -286,6 +308,12 @@ class Store:
         own = self.nodes.get(self.self_id)
         if own and self.peers:
             await self._send_peers({"type": "snap", "hop": 0, "data": own})
+        if self.peers and (self.origins_changed or self._origins_due()):
+            self._origins_sent = time.time()
+            self.origins_changed = False
+            await self._send_peers(
+                {"type": "origins", "hop": 0, "origins": self.origins.payload()}
+            )
 
     async def _send_peers(self, msg, exclude=None):
         payload = json.dumps(msg, ensure_ascii=False)
@@ -359,7 +387,7 @@ class Store:
         except (TypeError, ValueError):
             return
 
-        if not isinstance(m, dict) or m.get("type") != "snap":
+        if not isinstance(m, dict) or m.get("type") not in ("snap", "origins"):
             return
 
         try:
@@ -367,6 +395,17 @@ class Store:
         except (TypeError, ValueError):
             hop = 0
         if hop > self.hop_limit:
+            return
+
+        if m.get("type") == "origins":
+            if self.origins.merge(m.get("origins") or []):
+                self.origins_changed = True
+                self._add_origin_seeds()
+            if hop < self.hop_limit:
+                await self._send_peers(
+                    {"type": "origins", "hop": hop + 1, "origins": m.get("origins") or []},
+                    exclude=ws,
+                )
             return
 
         snap = m.get("data") or {}
@@ -390,10 +429,8 @@ class Store:
         return _ssl.create_default_context()
 
     def _auth_headers(self):
-        # Token gossip riêng; không đặt thì dùng chung token xem (hành vi cũ),
-        # cuối cùng mới rơi về khoá TOTP chung — nhờ đó các máy chỉ cần cấu
-        # hình cùng totp_secret là tự nối được, không phải chép agent_token.
-        token = fleet_auth.agent_token(self.cfg)
+        # Token gossip suy từ secret chung trong code — không cấu hình tay.
+        token = fleet_auth.agent_token()
         return {"Authorization": "Bearer %s" % token} if token else {}
 
     async def dial(self, seed, backoff=2.0):
@@ -425,8 +462,11 @@ class Store:
                     if peer_id is None:
                         raise ConnectionError("không nhận được hello")
                     if peer_id == self.self_id:
-                        # Seed trỏ về chính máy (gateway/public_url của hub).
-                        # Kết nối vui lòng không có ích; bỏ hẳn, đừng retry.
+                        # Seed trỏ về chính máy. Origin công khai có thể có
+                        # connector khác (failover) nên vẫn thử lại; seed LAN
+                        # trỏ về chính mình thì bỏ hẳn.
+                        if seed.startswith("ws://") or seed.startswith("wss://"):
+                            raise ConnectionError("seed trỏ về chính máy này")
                         log.info("fleet: seed %s là chính máy này, bỏ qua", seed)
                         return
 
@@ -468,13 +508,8 @@ class Store:
                 await self.handle_agent_message(raw, ws)
 
     def _seeds(self):
-        """Seed tĩnh + peer discovery + gateway, khử trùng.
-
-        Bỏ seed trùng với chính node mình (beacon của chính mình đã bị lọc
-        theo node_id, nhưng seed tay có thể trỏ nhầm về máy này).
-        """
-        seeds = list(self.cfg.get("peers") or [])
-        seeds += sorted(self.known_seeds)
+        """Seed tĩnh (discovery) + origin công khai, khử trùng."""
+        seeds = sorted(self.known_seeds)
         out = []
         for s in seeds:
             s = (s or "").strip()
@@ -498,7 +533,7 @@ class Store:
         log.info("fleet: thêm seed %s", seed)
 
     def add_seed(self, seed):
-        """Thêm seed (từ discovery/beacon hoặc gateway) và bắt đầu dial.
+        """Thêm seed (từ discovery/beacon hoặc origin) và bắt đầu dial.
 
         Ghép vào ``known_seeds`` để beacon lặp 5 giây không tạo task mới; dial
         của seed đã có tự giữ kết nối và backoff khi rớt.
@@ -506,15 +541,14 @@ class Store:
         seed = (seed or "").strip()
         if not seed:
             return
+        if seed in self.known_seeds:
+            return
         self.known_seeds.add(seed)
         self._ensure_seed(seed)
 
     async def _watch_discovery(self):
         """Thêm seed từ beacon LAN. Discovery tự gọi add_seed khi thấy peer."""
         cfg = self.cfg
-        if not _truthy(cfg.get("discovery", "true"), True):
-            log.info("fleet: discovery LAN tắt trong cấu hình")
-            return
 
         def on_peer(seed):
             self.add_seed(seed)
@@ -531,54 +565,43 @@ class Store:
             log.warning("fleet: discovery LAN không mở được cổng: %s", e)
             self.discovery = None
 
-    def _gateway_seed(self):
-        """Seed gateway công khai. Rỗng thì bỏ qua.
+    def _origin_seeds(self):
+        """Origin công khai cần dial (bỏ origin chỉ do chính máy phục vụ)."""
+        seeds = []
+        for url in self.origins.urls_for_dial(self.self_id):
+            agent = fleet_origins.agent_url(url)
+            if agent and agent not in seeds:
+                seeds.append(agent)
+        return seeds
 
-        ``gateway_url`` đặt tay được; không đặt thì suy từ ``public_url`` (host
-        này chỉ là agent, không phải gateway). Host ``gateway = true`` là nơi
-        phục vụ dashboard — nó không tự gọi vào chính đường tunnel của mình.
-        """
-        raw = (self.cfg.get("gateway_url") or "").strip()
-        if not raw:
-            if _truthy(self.cfg.get("gateway", "false"), False):
-                return ""
-            pub = (self.cfg.get("public_url") or "").strip().rstrip("/")
-            if not pub:
-                return ""
-            return pub.replace("http://", "ws://", 1).replace("https://", "wss://", 1) + "/agent"
-        if raw.startswith("ws://") or raw.startswith("wss://"):
-            return raw
-        if raw.startswith("http://") or raw.startswith("https://"):
-            raw = raw.replace("http://", "ws://", 1).replace("https://", "wss://", 1)
-        else:
-            raw = "wss://" + raw
-        return raw.rstrip("/") + "/agent"
+    def _add_origin_seeds(self):
+        for seed in self._origin_seeds():
+            self.add_seed(seed)
 
     async def run_gossip(self):
-        """Seed tĩnh + gateway, và discovery LAN (nếu bật)."""
-        seeds = [s for s in (self.cfg.get("peers") or []) if s]
-        gateway = self._gateway_seed()
-        if gateway and gateway not in seeds:
-            seeds.append(gateway)
-        for s in seeds:
-            self.add_seed(s)
-
+        """Discovery LAN luôn bật + origin công khai (bootstrap + đã học)."""
+        self._add_origin_seeds()
         watcher = asyncio.create_task(self._watch_discovery())
 
-        # Dial task chạy nền; run_gossip giữ event loop và chịu dừng khi huỷ.
+        async def _origin_watch():
+            # Origin mới học từ request hoặc gossip sẽ được thêm seed ở đây.
+            while True:
+                await asyncio.sleep(10)
+                self._add_origin_seeds()
+
+        origin_watch = asyncio.create_task(_origin_watch())
         try:
             while True:
                 await asyncio.sleep(3600)
         finally:
             watcher.cancel()
+            origin_watch.cancel()
             for task in list(self.seed_tasks.values()):
                 if not task.done():
                     task.cancel()
             self.seed_tasks.clear()
             if self.discovery is not None:
                 await self.discovery.stop()
-
-    # ---------------- nhận kết nối ----------------
 
     async def handle_connection(self, ws):
         """Một handler cho cả browser và agent.
@@ -620,6 +643,12 @@ class Store:
                         await ws.send(
                             json.dumps({"type": "snap", "hop": 1, "data": snap}, ensure_ascii=False)
                         )
+                    await ws.send(
+                        json.dumps(
+                            {"type": "origins", "hop": 0, "origins": self.origins.payload()},
+                            ensure_ascii=False,
+                        )
+                    )
                     continue
 
                 await self.handle_agent_message(raw, ws)
@@ -636,64 +665,32 @@ def _const_eq(a, b):
     return hmac.compare_digest(str(a).encode("utf-8"), str(b).encode("utf-8"))
 
 
-def _authorized(cfg, token_key, path, headers):
-    """Kiểm tra token của một endpoint.
-
-    ``token_key`` là "token" (browser) hoặc "agent_token" (gossip). Nếu
-    ``agent_token`` chưa đặt thì dùng chung ``token``.
-    """
-    if token_key == "token":
-        tokens = [(cfg.get("token") or "").strip()]
-    else:
-        tokens = fleet_auth.agent_tokens(cfg)
-    tokens = [t for t in tokens if t]
-    if not tokens:
-        return True
-    if not any(tokens):
-        return True
-
+def _agent_authorized(path, headers):
+    """Xác thực agent: token gossip suy từ secret chung (không cấu hình tay)."""
+    token = fleet_auth.agent_token()
+    supplied = ""
     query = path.split("?", 1)[1] if "?" in path else ""
-    auth = headers.get("Authorization", "")
-
     for pair in query.split("&"):
         if pair.startswith("token="):
             supplied = pair[len("token="):]
-            if any(_const_eq(supplied, t) for t in tokens):
-                return True
-
-    if auth.startswith("Bearer "):
-        supplied = auth[7:].strip()
-        if any(_const_eq(supplied, t) for t in tokens):
-            return True
-
-    return False
+            break
+    if not supplied:
+        auth = headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            supplied = auth[7:].strip()
+    return bool(supplied) and _const_eq(supplied, token)
 
 
-def _view_authorized(cfg, path, headers):
-    """Cache dành cho browser: token trong URL/Bearer hoặc cookie session.
-
-    Có token thì vào thẳng (không cần OTP) — tiện cho lệnh ``fleet:url``.
-    Không có token hợp lệ thì phải có cookie sinh ra từ OTP nếu đã cấu hình
-    ``totp_secret``. Không đặt token lẫn ``totp_secret`` mới để mở như cũ;
-    đặt ``totp_secret`` mà bỏ trống token thì vẫn bắt OTP.
-    """
-    token = (cfg.get("token") or "").strip()
-    secret = (cfg.get("totp_secret") or "").strip()
-    if token:
-        if _authorized(cfg, "token", path, headers):
-            return True
-    elif not secret:
-        return True
-    if secret and fleet_auth.cookie_valid(cfg, headers):
-        return True
-    return False
+def _view_authorized(headers):
+    """Browser phải có cookie session lấy từ OTP; không còn token URL/Bearer."""
+    return fleet_auth.cookie_valid(headers)
 
 
 def _login_page(message=""):
     return LOGIN_PAGE.replace("__ERR__", message)
 
 
-def _login_response(cfg, query, method="GET"):
+def _login_response(query, method="GET"):
     """Xử lý /login: hiện form hoặc kiểm mã TOTP rồi đặt cookie session.
 
     websockets không đọc được body POST trong process_request (Python tự trả
@@ -702,10 +699,7 @@ def _login_response(cfg, query, method="GET"):
 
     Trả về Response. Thành công: 302 về ``/`` kèm Set-Cookie. Sai mã: 401.
     """
-    secret = (cfg.get("totp_secret") or "").strip()
-    if not secret:
-        return _response(200, "OK", _login_page("Chưa cấu hình OTP").encode("utf-8"),
-                         "text/html; charset=utf-8")
+    secret = fleet_auth.TOTP_SECRET
     codes = query.get("code") if query else None
     if codes and method == "GET":
         if fleet_auth.verify_totp(secret, codes[0]):
@@ -725,11 +719,10 @@ def _login_response(cfg, query, method="GET"):
 async def _run_server(cfg, page):
     store = Store(cfg)
     log.info(
-        "fleet: phục vụ tại http://%s:%s (token=%s, seed=%d)",
+        "fleet: phục vụ tại http://%s:%s (discovery bật, origins=%d)",
         cfg["listen"],
         cfg["port"],
-        "có" if (cfg.get("token") or "").strip() else "không",
-        len(cfg.get("peers") or []),
+        len(store.origins.urls()),
     )
 
     async def process_request(connection, request):
@@ -737,15 +730,25 @@ async def _run_server(cfg, page):
         route = path.split("?", 1)[0]
         query = parse_qs(path.split("?", 1)[1]) if "?" in path else {}
 
+        # Học origin công khai từ request thật đi qua cloudflared.
+        try:
+            remote = ""
+            addr = getattr(connection, "remote_address", None)
+            if isinstance(addr, (tuple, list)) and addr:
+                remote = str(addr[0])
+            store.record_origin(request.headers, remote)
+        except Exception:
+            log.debug("fleet: không học được origin", exc_info=True)
+
         if route == "/agent":
-            if not _authorized(cfg, "agent_token", path, request.headers):
+            if not _agent_authorized(path, request.headers):
                 return _json_response({"error": "unauthorized"}, 401, "Unauthorized")
             return None
 
         if route == "/login":
-            return _login_response(cfg, query, request.method)
+            return _login_response(query, request.method)
 
-        if not _view_authorized(cfg, path, request.headers):
+        if not _view_authorized(request.headers):
             if route in ("/", "/index.html"):
                 return _response(
                     200, "OK", _login_page("Nhập mã 6 số để xem").encode("utf-8"),
@@ -795,23 +798,8 @@ async def _run_server(cfg, page):
 
 
 def _effective_listen(cfg):
-    """Địa chỉ bind thực tế.
-
-    Discovery LAN cần các máy khác gọi vào được cổng dashboard, mà mặc định
-    bind loopback thì không ai vào được. Khi bật discovery (mặc định) VÀ đã
-    có token, mở bind ra mọi interface để p2p tự chạy khi chỉ cần bật ductnd.
-    Chưa có token thì giữ loopback — không bao giờ phơi dashboard ra LAN mà
-    không có auth.
-    """
-    listen = (cfg.get("listen") or "127.0.0.1").strip()
-    token = (cfg.get("token") or "").strip()
-    if (
-        _truthy(cfg.get("discovery", "true"), True)
-        and fleet_snapshot._is_loopback(listen)
-        and token
-    ):
-        return "0.0.0.0"
-    return listen
+    """Luôn bind 0.0.0.0 để p2p và tunnel tự chạy; bỏ qua listen trong cfg."""
+    return "0.0.0.0"
 
 
 def run(cfg=None):
@@ -819,14 +807,5 @@ def run(cfg=None):
     cfg = cfg or fleet_snapshot.read_config()
     cfg = dict(cfg)
     cfg["listen"] = _effective_listen(cfg)
-
-    # Không cho bind ra ngoài loopback khi chưa đặt token — tránh vô tình
-    # phơi dashboard root ra LAN/internet.
-    if not fleet_snapshot._is_loopback(cfg["listen"]) and not (cfg.get("token") or "").strip():
-        raise RuntimeError(
-            "Từ chối bind %s khi chưa đặt token trong %s"
-            % (cfg["listen"], fleet_snapshot.FLEET_CONF_PATH)
-        )
-
     page = _page_html()
     asyncio.run(_run_server(cfg, page))

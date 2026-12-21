@@ -3,17 +3,20 @@
 
 ``ductn fleet:serve``    chạy web server (blocking) để xem trạng thái fleet
 ``ductn fleet:snapshot`` in snapshot JSON của host hiện tại (để debug)
-``ductn fleet:url``      in URL dashboard kèm token để mở bằng trình duyệt
+``ductn fleet:url``      in URL dashboard công khai (tự học + bootstrap)
+``ductn fleet:qr``       in URI otpauth + QR cho Google Authenticator
+
+Không còn /etc/ductnd/fleet.conf: secret TOTP, bind, discovery đều cố định
+trong code; origin công khai tự học từ Host header và lan qua gossip.
 """
 
 import json
 import logging
-import os
-import time
 from urllib.parse import quote
 
 from .registry import register_command
 from . import fleet_auth
+from . import fleet_origins
 from . import fleet_snapshot
 
 
@@ -21,9 +24,9 @@ from . import fleet_snapshot
 def d_fleet_serve(args=None):
     """Chạy web dashboard của fleet.
 
-    Usage: ductn fleet:serve [--port PORT] [--listen ADDR]
+    Usage: ductn fleet:serve [--port PORT]
 
-    Mặc định bind 127.0.0.1:8787. Cấu hình bền nằm ở /etc/ductnd/fleet.conf.
+    Bind cố định 0.0.0.0:8787 (discovery luôn bật); chỉ đổi port để test.
     """
     try:
         from . import fleet_web
@@ -38,8 +41,6 @@ def d_fleet_serve(args=None):
     for i, a in enumerate(args or []):
         if a in ("--port", "-p") and i + 1 < len(args):
             cfg["port"] = args[i + 1]
-        elif a in ("--listen", "-l") and i + 1 < len(args):
-            cfg["listen"] = args[i + 1]
 
     try:
         fleet_web.run(cfg)
@@ -63,48 +64,39 @@ def d_fleet_snapshot(args=None):
     print(json.dumps(snap, ensure_ascii=False, indent=1 if pretty else None))
 
 
-def build_url(cfg, with_token=True):
-    """Dựng URL dashboard từ cấu hình.
-
-    ``public_url`` được ưu tiên: dashboard thường nằm sau tunnel/domain chứ
-    không phải địa chỉ bind. Không có thì đoán từ listen + port.
-    """
-    base = (cfg.get("public_url") or "").strip().rstrip("/")
-
-    if not base:
-        host = (cfg.get("listen") or "127.0.0.1").strip()
-        # Bind 0.0.0.0 là "nghe mọi mặt", không phải địa chỉ gõ vào trình duyệt
-        if host in ("", "0.0.0.0", "::", "[::]"):
-            host = "127.0.0.1"
-        base = "http://%s:%s" % (host, cfg.get("port") or "8787")
-
-    token = (cfg.get("token") or "").strip()
-    if not with_token or not token:
-        return base
-
-    sep = "&" if "?" in base else "?"
-    return "%s%stoken=%s" % (base, sep, quote(token))
+def build_url(origins=None):
+    """Dựng URL dashboard từ origin đã học; chưa có thì dùng localhost."""
+    if origins is None:
+        origins = fleet_origins.OriginStore().urls()
+    urls = list(origins)
+    if urls:
+        return urls[0]
+    return "http://127.0.0.1:8787"
 
 
 @register_command
 def d_fleet_url(args=None):
-    """In URL của fleet dashboard, kèm token nếu đã đặt.
+    """In URL dashboard công khai.
 
-    Usage: ductn fleet:url [--no-token]
+    Usage: ductn fleet:url [--all]
 
-    Chỉ in đúng URL ra stdout nên dùng được trong pipe:
+    Origin học từ Host header của request đi qua Cloudflare Tunnel; bootstrap
+    fleet.diepxuan.io.vn luôn có. ``--all`` in mọi origin đã biết, mỗi dòng
+    một URL. Chỉ in URL ra stdout nên pipe được:
 
         xdg-open "$(ductn fleet:url)"
     """
-    url = build_url(fleet_snapshot.read_config(), with_token="--no-token" not in (args or []))
-    print(url)
+    urls = fleet_origins.OriginStore().urls()
+    if "--all" in (args or []):
+        for url in urls:
+            print(url)
+        return
+    print(build_url(urls))
 
 
-def otpauth_uri(cfg):
-    """URI otpauth cho Google Authenticator, hoặc "" nếu chưa có totp_secret."""
-    secret = (cfg.get("totp_secret") or "").strip()
-    if not secret:
-        return ""
+def otpauth_uri(cfg=None):
+    """URI otpauth cho Google Authenticator (secret cố định trong code)."""
+    secret = fleet_auth.TOTP_SECRET
     return fleet_auth.otpauth_uri(secret, issuer=fleet_auth.ISSUER, account="fleet")
 
 
@@ -134,18 +126,10 @@ def d_fleet_qr(args=None):
 
     Usage: ductn fleet:qr [--no-qr]
 
-    Cần ``totp_secret`` trong /etc/ductnd/fleet.conf (sinh bằng
-    ``ductn fleet:totp:init``). In URI otpauth và QR ra terminal; quét mã
-    bằng Google Authenticator để sinh mã 6 số cho trang đăng nhập dashboard.
+    Secret cố định trong code nên mọi máy đều in ra cùng một QR. Quét một
+    lần là dùng được cho mọi dashboard/replica.
     """
-    cfg = fleet_snapshot.read_config()
-    uri = otpauth_uri(cfg)
-    if not uri:
-        logging.error(
-            "Chưa có totp_secret trong /etc/ductnd/fleet.conf. "
-            "Chạy: ductn fleet:totp:init"
-        )
-        return
+    uri = otpauth_uri()
     print(uri)
     if "--no-qr" in (args or []):
         return
@@ -154,48 +138,3 @@ def d_fleet_qr(args=None):
         print(art)
     else:
         logging.warning("Không vẽ được QR (thiếu segno); thêm URI trên bằng tay.")
-
-
-@register_command
-def d_fleet_totp_init(args=None):
-    """Sinh totp_secret cho fleet dashboard và in hướng dẫn.
-
-    Usage: ductn fleet:totp:init [--force]
-
-    Ghi ``totp_secret`` vào /etc/ductnd/fleet.conf (giữ nguyên các khoá khác).
-    Không ghi đè nếu đã có, trừ khi truyền ``--force``. In luôn QR để thêm
-    vào Google Authenticator.
-    """
-    import configparser
-
-    path = os.environ.get("DUCTN_FLEET_CONF") or fleet_snapshot.FLEET_CONF_PATH
-    cp = configparser.ConfigParser()
-    cp.read(path)
-    if not cp.has_section("fleet"):
-        cp.add_section("fleet")
-    existing = (cp["fleet"].get("totp_secret") or "").strip()
-    if existing and "--force" not in (args or []):
-        logging.info("totp_secret đã có trong %s (dùng --force để đổi)", path)
-        print(otpauth_uri({"totp_secret": existing}))
-        return
-
-    secret = fleet_auth.generate_secret()
-    cp["fleet"]["totp_secret"] = secret
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            cp.write(f)
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
-    except OSError as e:
-        logging.error("Không ghi được %s: %s", path, e)
-        return
-
-    uri = fleet_auth.otpauth_uri(secret, issuer=fleet_auth.ISSUER, account="fleet")
-    print("Đã ghi totp_secret vào %s" % path)
-    print(uri)
-    art = render_qr(uri)
-    if art:
-        print(art)
